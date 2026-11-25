@@ -5,14 +5,16 @@ import hashlib
 import json
 import re
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
 
 from app.application.queries import comparison_report, correspondence
+from app.application.review import review_rows
 from app.bootstrap import load_exclusions
 from app.domain.comparison import compare
+from app.domain.models import Difference
 from app.infrastructure.exports import DocumentExporter
 from app.infrastructure.ocr import TesseractOCR
 from app.infrastructure.pdf import PdfDocumentExtractor
@@ -150,6 +152,22 @@ def test_advertising_contract_matrix_and_all_exports(settings, tmp_path):
         json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf8"
     )
     assert all(row["passed"] for row in rows), rows
+    logical = replace(
+        result,
+        differences=[
+            Difference(
+                **{
+                    key: value
+                    for key, value in row.items()
+                    if key in Difference.__dataclass_fields__
+                }
+            )
+            for row in review_rows(asdict(result))
+            if row["bucket"] == "content"
+        ],
+    )
+    logical_scenarios = scenario_rows(matrix, logical)
+    assert all(row["passed"] for row in logical_scenarios), logical_scenarios
     for clause, before, after in (("2.3", "50%", "70%"), ("2.4", "50%", "30%")):
         found = [
             d for d in result.differences if d.old_section == clause or d.new_section == clause

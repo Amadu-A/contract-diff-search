@@ -98,6 +98,8 @@ class ReportCanvas(Canvas):
 
 def render_report(report: dict) -> bytes:
     """Строит полный отчёт: длинные ячейки переносятся между страницами без обрезания."""
+    if report.get("review"):
+        return _render_review(report)
     _fonts()
     output = io.BytesIO()
     width = A4[0] - 52
@@ -300,6 +302,180 @@ def render_report(report: dict) -> bytes:
         bottomMargin=42,
         title="Отчёт по сравнению редакций",
         author="Сравнение документов",
+    )
+    document.build(story, canvasmaker=partial(ReportCanvas, header=header))
+    return output.getvalue()
+
+
+def _render_review(report: dict) -> bytes:
+    """Компактный отчёт: те же логические строки, что и в пользовательской выдаче."""
+    _fonts()
+    output = io.BytesIO()
+    width = A4[0] - 52
+    date = datetime.now(timezone(timedelta(hours=3))).strftime("%d.%m.%Y %H:%M МСК")
+    raspberry = colors.HexColor("#B02B51")
+    slate = colors.HexColor("#333333")
+    line = colors.HexColor("#E8E4DE")
+    body = ParagraphStyle(
+        "review-body",
+        fontName="Report",
+        fontSize=8.4,
+        leading=12,
+        textColor=slate,
+        splitLongWords=True,
+        alignment=TA_LEFT,
+    )
+    heading = ParagraphStyle(
+        "review-heading",
+        parent=body,
+        fontName="Report-Bold",
+        fontSize=17,
+        leading=22,
+        spaceAfter=12,
+    )
+    section = ParagraphStyle(
+        "review-section",
+        parent=body,
+        fontName="Report-Bold",
+        fontSize=10,
+        leading=15,
+        textColor=raspberry,
+        spaceBefore=12,
+        spaceAfter=7,
+    )
+    small = ParagraphStyle("review-note", parent=body, fontSize=8, leading=11, spaceAfter=5)
+
+    def p(value, style=body):
+        """Экранирует текст ячейки и сохраняет явные переносы строк."""
+        return Paragraph(escape(str(value)).replace("\n", "<br/>"), style)
+
+    def header(canvas, document):
+        """Рисует название отчёта и номер страницы в пределах полей."""
+        canvas.saveState()
+        canvas.setFont("Report-Bold", 10)
+        canvas.setFillColor(raspberry)
+        canvas.drawString(26, A4[1] - 28, "Сверка документов")
+        canvas.setFont("Report", 7)
+        canvas.setFillColor(slate)
+        canvas.drawRightString(A4[0] - 26, A4[1] - 28, date)
+        canvas.setStrokeColor(line)
+        canvas.line(26, A4[1] - 41, A4[0] - 26, A4[1] - 41)
+        canvas.restoreState()
+
+    title = (
+        "Отчёт по отмеченным различиям"
+        if report.get("marked_only")
+        else "Отчёт по сравнению редакций"
+    )
+    stats = report["statistics"]
+    story = [
+        p(title, heading),
+        p("Наша редакция: " + report["old_name"]),
+        p("Редакция контрагента: " + report["new_name"]),
+        p("Дата формирования: " + date, small),
+    ]
+    story.append(
+        p(
+            f"Подтверждённых изменений в отчёте: {stats['total']} · В договоре: {stats['content']} · "
+            f"Подписи и печати: {stats['signatures']} · Прочие: {stats['other']}",
+            small,
+        )
+    )
+    if (
+        report.get("unverified_total")
+        or report.get("warnings")
+        or report.get("ai_status") in {"partial", "failed", "running"}
+    ):
+        story.append(
+            p(
+                "Покрытие сравнения неполное. "
+                f"Записей, требующих проверки: {report.get('unverified_total', 0)}; включено в отчёт: {stats['unverified']}. "
+                "Отсутствие различий в отчёте не доказывает тождественность документов.",
+                small,
+            )
+        )
+    story.append(
+        p(
+            "Страницы: наша редакция / редакция контрагента. Действительность электронной подписи не проверялась.",
+            small,
+        )
+    )
+    groups = (
+        ("content", "Содержание договора"),
+        ("signatures", "Подписи и печати"),
+        ("other", "Прочие изменения"),
+        ("unverified", "Требуют проверки — не подтверждены"),
+    )
+    number = 0
+    for key, label in groups:
+        items = [item for item in report["differences"] if item["bucket"] == key]
+        if not items:
+            continue
+        story.extend([CondPageBreak(90), p(f"{label} — {len(items)}", section)])
+        rows = [
+            [p(value) for value in ("№", "Раздел / пункт", "Стр. наша / контр.", "Было", "Стало")]
+        ]
+        for item in items:
+            number += 1
+            old_section, new_section = item.get("old_section", ""), item.get("new_section", "")
+            location = (
+                (old_section + " → " + new_section)
+                if old_section and new_section and old_section != new_section
+                else old_section or new_section or item["title"]
+            )
+            pages = [", ".join(map(str, item[side + "_pages"])) or "—" for side in ("old", "new")]
+            old, new = item.get("old_text") or "—", item.get("new_text") or "—"
+            if key == "unverified":
+                location += "\nНе подтверждено"
+                if item.get("reason"):
+                    location += "\n" + item["reason"]
+            elif "ai" in item.get("sources", [item.get("source")]):
+                location += "\nПодтверждено ИИ"
+            # Графика и структура могут иметь одинаковые текстовые описания,
+            # но различаться физически; не выдаём описания за буквальный текст.
+            if item["category"].startswith("graphic_"):
+                location += "\n" + item["title"]
+            rows.append([p(v) for v in (number, location, " / ".join(pages), old, new)])
+        remainder = width - 36 - 85 - 65
+        table = LongTable(
+            rows,
+            colWidths=[36, 85, 65, remainder / 2, remainder / 2],
+            repeatRows=1,
+            splitByRow=1,
+            splitInRow=1,
+            hAlign="LEFT",
+        )
+        table.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F7E8EE")),
+                    (
+                        "ROWBACKGROUNDS",
+                        (0, 1),
+                        (-1, -1),
+                        [colors.white, colors.HexColor("#FAF9F7")],
+                    ),
+                    ("GRID", (0, 0), (-1, -1), 0.45, line),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+                    ("TOPPADDING", (0, 0), (-1, -1), 7),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+                ]
+            )
+        )
+        story.append(table)
+    if not number:
+        story.append(p("По выбранным фильтрам различий нет.", section))
+    document = SimpleDocTemplate(
+        output,
+        pagesize=A4,
+        leftMargin=26,
+        rightMargin=26,
+        topMargin=59,
+        bottomMargin=42,
+        title=title,
+        author="Сверка документов",
     )
     document.build(story, canvasmaker=partial(ReportCanvas, header=header))
     return output.getvalue()

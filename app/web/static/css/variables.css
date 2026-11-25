@@ -1,3 +1,19 @@
 /* app/web/static/css/variables.css */
-/* Цвета и размеры утверждённого светлого интерфейса. */
-:root{--bg:#f0f5f9;--paper:#fff;--text:#17233d;--muted:#7183a1;--line:#e3ebf4;--blue:#2879ff;--blue-soft:#eaf2ff;--green:#14ad79;--gray-highlight:rgba(110,125,143,.29);--radius:12px;--shadow:0 5px 22px #536b8b0a;--font:Inter,"Segoe UI",Arial,sans-serif}
+/* Фирменная документная палитра, без изменения семантики подсветки. */
+:root {
+  --bg: #faf9f7;
+  --paper: #fff;
+  --text: #333333;
+  --muted: #6b7280;
+  --line: #e8e4de;
+  --blue: #316998;
+  --blue-soft: #e8f0f5;
+  --rasp: #b02b51;
+  --rasp-dark: #8c1f3f;
+  --rasp-soft: #f7e8ee;
+  --green: #14ad79;
+  --gray-highlight: rgba(110,125,143,.29);
+  --radius: 10px;
+  --shadow: 0 2px 8px #33333308;
+  --font: "Segoe UI",Arial,sans-serif;
+}

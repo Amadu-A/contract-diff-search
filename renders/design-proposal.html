@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Сверка документов — предлагаемое оформление</title>
+<style>
+  :root{
+    --bg:#faf9f7; --paper:#ffffff; --ink:#333333; --muted:#6b7280;
+    --line:#e8e4de;
+    --rasp:#b02b51; --rasp-dark:#8c1f3f; --rasp-soft:#f7e8ee;
+    --blue:#316998; --blue-soft:#e8f0f5;
+    --radius:10px;
+  }
+  *{box-sizing:border-box;margin:0}
+  body{font-family:"Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--ink);padding:28px;font-size:14px}
+  .topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
+  .brand{display:flex;align-items:center;gap:12px;font-size:17px;font-weight:700}
+  .brand svg{height:44px;width:44px}
+  .brand .name{border-left:3px solid var(--rasp);padding-left:12px;line-height:1.2}
+  .brand .name small{display:block;font-weight:400;color:var(--muted);font-size:12px}
+  .topbar .meta{color:var(--muted);font-size:12.5px}
+
+  /* Шаг 1 — загрузка */
+  .upload-row{display:grid;grid-template-columns:1fr auto 1fr auto;gap:12px;align-items:stretch;margin-bottom:16px}
+  .upl{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;display:flex;align-items:center;gap:14px}
+  .upl .ic{width:38px;height:38px;border-radius:9px;display:grid;place-items:center;flex:none}
+  .upl .ic svg{width:26px;height:26px}
+  .upl .ic--our{background:var(--rasp-soft)}
+  .upl .ic--partner{background:var(--blue-soft)}
+  .upl b{display:block;font-size:14px}
+  .upl small{color:var(--muted)}
+  .upl .file{margin-left:auto;text-align:right}
+  .upl .file b{color:var(--blue)}
+  .upl[data-side="our"] .file b{color:var(--rasp)}
+  .vs{align-self:center;color:var(--muted);font-weight:700;font-size:12px;border:1px solid var(--line);border-radius:50%;width:34px;height:34px;display:grid;place-items:center;background:#fff}
+  .compare{align-self:stretch;background:var(--rasp-soft);color:var(--rasp-dark);border:1px solid #eccfd9;border-radius:var(--radius);padding:0 28px;font-size:15px;font-weight:600;cursor:pointer;min-width:170px}
+
+  /* Сводка одной строкой */
+  .summary{display:flex;align-items:center;gap:10px;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);padding:12px 18px;margin-bottom:16px;flex-wrap:wrap}
+  .summary .total{font-size:15px;font-weight:700}
+  .chip{border-radius:20px;padding:4px 12px;font-size:12.5px;font-weight:600}
+  .chip.text{background:var(--rasp-soft);color:var(--rasp-dark)}
+  .chip.sign{background:#eef0f3;color:#525964}
+  .chip.ok{background:var(--blue-soft);color:var(--blue)}
+  .summary .spacer{flex:1}
+  .btn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;color:var(--ink)}
+  .btn.primary{background:var(--rasp);border-color:var(--rasp);color:#fff}
+
+  /* Основная зона */
+  .main{display:grid;grid-template-columns:400px 1fr 1fr;gap:12px;align-items:stretch}
+  .col{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column}
+  .col h3{font-size:13px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);padding:12px 14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
+  .diffs{flex:1}
+  .diff{display:flex;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+  .diff.active{background:var(--blue-soft);border-left:3px solid var(--blue);padding-left:11px}
+  .diff input{margin-top:3px;accent-color:var(--blue);width:15px;height:15px}
+  .diff .t{flex:1}
+  .diff .t b{font-size:13px}
+  .diff .was{color:var(--muted);font-size:12.5px;margin-top:3px}
+  .diff .was s{color:var(--rasp-dark)}
+  .diff .was .became{color:var(--blue);font-weight:600;text-decoration:none}
+  .diff .loc{font-size:11px;color:var(--muted);margin-top:4px}
+  .diff.marked{background:#f0f5f9}
+  .tag{font-size:10.5px;border-radius:4px;padding:2px 6px;font-weight:700;white-space:nowrap;height:fit-content}
+  .tag.text{background:var(--rasp-soft);color:var(--rasp-dark)}
+  .tag.sign{background:#eef0f3;color:#525964}
+  .doc{flex:1;min-height:560px;display:grid;place-items:center;color:var(--muted);font-size:13px;background:repeating-linear-gradient(0deg,#fff,#fff 27px,#f4f2ef 28px)}
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <rect x="9" y="7" width="23" height="31" rx="1.5" fill="#ffffff" stroke="#5c6b7d" stroke-width="2.6"/>
+        <line x1="14" y1="18" x2="27" y2="18" stroke="#5c6b7d" stroke-width="2.2" stroke-linecap="round"/>
+        <line x1="14" y1="24" x2="27" y2="24" stroke="#5c6b7d" stroke-width="2.2" stroke-linecap="round"/>
+        <line x1="14" y1="30" x2="23" y2="30" stroke="#5c6b7d" stroke-width="2.2" stroke-linecap="round"/>
+        <path d="M25 21 h19 l9 9 v25 a1.5 1.5 0 0 1 -1.5 1.5 h-26.5 a1.5 1.5 0 0 1 -1.5 -1.5 v-33 a1.5 1.5 0 0 1 1.5 -1.5 z" fill="#ffffff" stroke="#5c6b7d" stroke-width="2.6" stroke-linejoin="round"/>
+        <path d="M44 21 v9 h9" fill="none" stroke="#5c6b7d" stroke-width="2.4" stroke-linejoin="round"/>
+        <line x1="30" y1="36" x2="48" y2="36" stroke="#5c6b7d" stroke-width="2.2" stroke-linecap="round"/>
+        <line x1="30" y1="43" x2="48" y2="43" stroke="#5c6b7d" stroke-width="2.2" stroke-linecap="round"/>
+        <line x1="30" y1="50" x2="43" y2="50" stroke="#5c6b7d" stroke-width="2.2" stroke-linecap="round"/>
+      </svg>
+      <span class="name">Сверка документов<small>сервис сравнения редакций документов</small></span>
+    </div>
+    <div class="meta">Договор № 47-ТД · файлы удалятся через 1 час</div>
+  </div>
+
+  <div class="upload-row">
+    <div class="upl" data-side="our">
+      <span class="ic ic--our"><svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <path d="M15 8 h22 l12 12 v36 a2 2 0 0 1 -2 2 h-32 a2 2 0 0 1 -2 -2 v-46 a2 2 0 0 1 2 -2 z" fill="#ffffff" stroke="#b02b51" stroke-width="3" stroke-linejoin="round"/>
+        <path d="M37 8 v12 h12" fill="none" stroke="#b02b51" stroke-width="2.6" stroke-linejoin="round"/>
+        <line x1="21" y1="30" x2="43" y2="30" stroke="#b02b51" stroke-width="2.6" stroke-linecap="round"/>
+        <line x1="21" y1="38" x2="43" y2="38" stroke="#b02b51" stroke-width="2.6" stroke-linecap="round"/>
+        <line x1="21" y1="46" x2="36" y2="46" stroke="#b02b51" stroke-width="2.6" stroke-linecap="round"/>
+      </svg></span>
+      <div><b>Наша редакция</b><small>подтянута из 1С или загружена вручную</small></div>
+      <div class="file"><b>Dogovor_47_v5.docx</b><br><small>2,1 МБ · 38 стр.</small></div>
+    </div>
+    <div class="vs">VS</div>
+    <div class="upl">
+      <span class="ic ic--partner"><svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <path d="M15 8 h22 l12 12 v36 a2 2 0 0 1 -2 2 h-32 a2 2 0 0 1 -2 -2 v-46 a2 2 0 0 1 2 -2 z" fill="#ffffff" stroke="#316998" stroke-width="3" stroke-linejoin="round"/>
+        <path d="M37 8 v12 h12" fill="none" stroke="#316998" stroke-width="2.6" stroke-linejoin="round"/>
+        <line x1="21" y1="30" x2="43" y2="30" stroke="#316998" stroke-width="2.6" stroke-linecap="round"/>
+        <line x1="21" y1="38" x2="43" y2="38" stroke="#316998" stroke-width="2.6" stroke-linecap="round"/>
+        <line x1="21" y1="46" x2="36" y2="46" stroke="#316998" stroke-width="2.6" stroke-linecap="round"/>
+      </svg></span>
+      <div><b>Редакция контрагента</b><small>перетащите файл сюда</small></div>
+      <div class="file"><b>Dogovor_47_ot_kontragenta.pdf</b><br><small>3,4 МБ · 40 стр.</small></div>
+    </div>
+    <button class="compare">Сравнить</button>
+  </div>
+
+  <div class="summary">
+    <span class="total">Найдено различий: 11</span>
+    <span class="chip text">в тексте: 1</span>
+    <span class="chip sign">в подписях и печатях: 10</span>
+    <span class="chip ok">✓ важное отмечено: 1</span>
+    <span class="spacer"></span>
+    <button class="btn">Скачать отмеченные (1)</button>
+    <button class="btn primary">⤓ Скачать отчёт</button>
+  </div>
+
+  <div class="main">
+    <div class="col">
+      <h3>Различия <span style="text-transform:none;font-weight:400">галочка = показать юристу</span></h3>
+      <div class="diffs">
+        <div class="diff active marked">
+          <input type="checkbox" checked>
+          <div class="t">
+            <b>Срок оплаты</b>
+            <div class="was">было: <s>5 рабочих дней</s> → стало: <span class="became">30 календарных дней</span></div>
+            <div class="loc">Раздел 4 «Порядок расчётов», п. 4.2 · стр. 12 / 13</div>
+          </div>
+          <span class="tag text">ТЕКСТ</span>
+        </div>
+        <div class="diff">
+          <input type="checkbox">
+          <div class="t">
+            <b>Подпись стороны</b>
+            <div class="was">время подписания: <s>10:40</s> → <span class="became">11:12</span>, другой сертификат</div>
+            <div class="loc">Лист подписания · стр. 38 / 40</div>
+          </div>
+          <span class="tag sign">ПОДПИСЬ</span>
+        </div>
+        <div class="diff">
+          <input type="checkbox">
+          <div class="t">
+            <b>Идентификатор подписи</b>
+            <div class="was">серийный номер сертификата отличается</div>
+            <div class="loc">Лист подписания · стр. 38 / 40</div>
+          </div>
+          <span class="tag sign">ПОДПИСЬ</span>
+        </div>
+        <div class="diff">
+          <input type="checkbox">
+          <div class="t">
+            <b>Дата подписания</b>
+            <div class="was"><s>19.11.2026</s> → <span class="became">23.11.2026</span></div>
+            <div class="loc">Лист подписания · стр. 38 / 40</div>
+          </div>
+          <span class="tag sign">ПОДПИСЬ</span>
+        </div>
+      </div>
+    </div>
+    <div class="col">
+      <h3>Наша версия <span style="text-transform:none;font-weight:400">стр. 12 / 38</span></h3>
+      <div class="doc">страница документа с подсветкой области</div>
+    </div>
+    <div class="col">
+      <h3>Версия контрагента <span style="text-transform:none;font-weight:400">стр. 13 / 40</span></h3>
+      <div class="doc">страница документа с подсветкой области</div>
+    </div>
+  </div>
+</body>
+</html>

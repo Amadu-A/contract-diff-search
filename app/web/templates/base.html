@@ -6,15 +6,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Сверка редакций документов</title>
+  <title>Сверка документов</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/css/style.css">
   <script type="module" src="/static/js/app.js"></script>
 </head>
 <body class="page">
   <header class="header">
-    <a class="header__brand" href="/" aria-label="Сверка редакций документов, главная"><span class="header__logo">≋</span><span>Сверка редакций документов</span></a>
-    <span class="header__section">✧ Анализ</span>
+    <a class="header__brand" href="/" aria-label="Сверка документов, главная"><span class="header__logo"><img src="/static/favicon.svg" alt=""></span><span class="header__title">Сверка документов<small>Сравнение редакций договоров</small></span></a>
     <nav class="header__menu" aria-label="Меню приложения">
       <button class="button button--icon" type="button" data-help aria-label="Справка">{{ icon('help') }}</button>
       <button class="button button--icon" type="button" data-notifications aria-label="Уведомления">{{ icon('bell') }}<span class="header__dot" data-notification-dot hidden></span></button>
@@ -25,8 +24,9 @@
   <dialog class="dialog" data-help-dialog>
     <h2>Как сравнить документы</h2>
     <p>Загрузите нашу редакцию и редакцию контрагента. Поддерживаются DOC, DOCX и PDF: до {{ max_file_mb }} МБ и {{ max_pages }} страниц на файл.</p>
-    <p>Сканы распознаются автоматически на русском и английском. Переключатель ИИ добавляет проверку корпоративной моделью и может увеличить время обработки.</p>
-    <p>Серым отмечены изменения, зелёным — добавления, пунктиром — непроверенные области. Выбор различия открывает соответствующие места обеих редакций.</p>
+    <p>Сканы распознаются автоматически на русском и английском. «Использовать ИИ» включает только адресную проверку сомнительных фрагментов и может увеличить время обработки.</p>
+    <p>Серым отмечены изменения, зелёным — добавления, пунктиром — непроверенные области. Непроверенные области скрыты по умолчанию. Выбор различия открывает соответствующие места обеих редакций.</p>
+    <p>Сводка считает логические подтверждённые изменения, а «В выборке» — строки текущих фильтров. Свёрнутые группы остаются в выборке. Отметьте нужные строки, чтобы скачать отдельный отчёт.</p>
     <p>«Завершено с предупреждениями» означает неполное покрытие. Отсутствие найденных отличий при таком статусе не подтверждает равенство документов.</p>
     <p>Файлы удаляются через час после завершения. Итоговые документы скачиваются отдельными копиями. Криптографическая действительность подписей не проверяется.</p>
     <form method="dialog"><button class="button button--primary">Понятно</button></form>

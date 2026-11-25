@@ -16,6 +16,15 @@ class BodyLimitMiddleware:
         """Останавливает превышение до записи неограниченного временного файла."""
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        maximum = (
+            min(self.maximum, 256 * 1024)
+            if (
+                scope.get("method") == "POST"
+                and scope.get("path", "").startswith("/api/v1/comparisons/")
+                and scope.get("path", "").endswith("/report/marked")
+            )
+            else self.maximum
+        )
         length = dict(scope.get("headers", [])).get(b"content-length", b"0")
         try:
             declared = int(length)
@@ -23,7 +32,7 @@ class BodyLimitMiddleware:
             return await JSONResponse({"detail": "Некорректный размер запроса"}, 400)(
                 scope, receive, send
             )
-        if declared < 0 or declared > self.maximum:
+        if declared < 0 or declared > maximum:
             return await JSONResponse({"detail": "Превышен размер загрузки"}, 413)(
                 scope, receive, send
             )
@@ -34,7 +43,7 @@ class BodyLimitMiddleware:
             nonlocal size
             message = await receive()
             size += len(message.get("body", b""))
-            if size > self.maximum:
+            if size > maximum:
                 raise HTTPException(413, "Превышен размер загрузки")
             return message
 

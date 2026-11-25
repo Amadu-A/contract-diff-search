@@ -15,8 +15,9 @@ export class Viewer {
     this.rotation = 0;
     this.sequence = 0;
     this.selected = null;
+    this.selectedMembers = new Set();
     this.regions = [];
-    this.showUnverified = true;
+    this.showUnverified = false;
     this.exports = [];
     this.searchItems = [];
     this.searchIndex = 0;
@@ -147,7 +148,7 @@ export class Viewer {
       if (item.page === this.page) entries.push({region: item, category:'search', id:'search', status:'confirmed'});
     }
     for (const item of entries) {
-      if (!visibleDifference(item, this.showUnverified)) continue;
+      if (!visibleDifference(item, this.showUnverified) || item.category === 'formatting_changed') continue;
       const r = item.region;
       const region = document.createElement('span');
       region.className = 'viewer__region';
@@ -155,7 +156,7 @@ export class Viewer {
       if (item.status === 'needs_review') region.classList.add('viewer__region--review');
       if (item.category.endsWith('_added')) region.classList.add('viewer__region--added');
       if (isUnverified(item)) region.classList.add('viewer__region--warning');
-      if (item.id === this.selected) region.classList.add('viewer__region--selected');
+      if (this.selectedMembers.has(item.id)) region.classList.add('viewer__region--selected');
       if (item.category === 'search') region.classList.add('viewer__region--search');
       region.style.left = `${r.x0 / page.width * 100}%`;
       region.style.top = `${r.y0 / page.height * 100}%`;
@@ -165,18 +166,23 @@ export class Viewer {
     }
   }
 
-  /** Переходит именно к стороне выбранного изменения, включая разные номера страниц. */
+  /** Переходит по реальному якорю, подсвечивая атомарные области всей выбранной группы. */
   async select(difference) {
-    this.selected = difference.id;
+    const selected = difference.review_id || difference.id;
+    this.selected = selected;
+    this.selectedMembers = new Set(difference.member_ids || [difference.id]);
     const areas = difference[`${this.side}_regions`];
     if (!areas.length) {
       this.drawRegions();
       return;
     }
-    await this.go(areas[0].page);
-    if (this.selected !== difference.id) return;
+    const navigation = this.go(areas[0].page);
+    const sequence = this.sequence;
+    await navigation;
+    if (this.selected !== selected || this.sequence !== sequence || !this.document) return;
     // Высота страницы известна из метаданных: переход не ждёт загрузки растра.
     await new Promise(resolve => requestAnimationFrame(resolve));
+    if (this.selected !== selected || this.sequence !== sequence || !this.document) return;
     this.drawRegions();
     const viewport = this.root.querySelector('[data-viewport]');
     const page = this.document.pages[this.page - 1];
@@ -226,6 +232,7 @@ export class Viewer {
     this.searchItems = [];
     this.regions = [];
     this.selected = null;
+    this.selectedMembers.clear();
     this.rotation = 0;
     this.paper.style.transform = '';
   }

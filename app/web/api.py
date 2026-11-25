@@ -2,6 +2,7 @@
 """Тонкий HTTP transport: сессионный доступ, загрузка и выдача временных результатов."""
 
 import io
+import re
 import secrets
 import shutil
 import time
@@ -13,7 +14,18 @@ from threading import Event, Thread
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import (
+    Body,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -21,7 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
-from app.application import queries
+from app.application import queries, review
 from app.application.service import ComparisonService
 from app.bootstrap import build_service
 from app.domain.models import AccessDenied, DocumentError
@@ -393,11 +405,19 @@ def create_app(
         status: str = "",
         offset: int = Query(0, ge=0),
         limit: int = Query(200, ge=1, le=500),
-        show_unverified: bool = True,
+        show_unverified: bool | None = None,
+        view: Literal["raw", "review"] = "raw",
+        bucket: Annotated[list[str] | None, Query()] = None,
     ):
         """Фильтрует уникальные изменения; поддерживает постраничную загрузку длинных результатов."""
+        data = read_result(job_id, request, service)
+        show_unverified = view == "raw" if show_unverified is None else show_unverified
+        if view == "review":
+            return review.review_list(
+                data, category, bucket, status, show_unverified, offset, limit
+            )
         return queries.filter_differences(
-            read_result(job_id, request, service),
+            data,
             category,
             status,
             offset,
@@ -486,20 +506,50 @@ def create_app(
         job_id: UUID,
         request: Request,
         service: Service,
-        show_unverified: bool = True,
+        show_unverified: bool | None = None,
         category: Annotated[list[str] | None, Query()] = None,
         status: str = "",
+        view: Literal["raw", "review"] = "raw",
+        bucket: Annotated[list[str] | None, Query()] = None,
     ):
         """Скачивает отчёт с выбранной видимостью; права владельца/Telegram-сессии и TTL сохраняются."""
         data = read_result(job_id, request, service)
-        projection = queries.comparison_report(
-            data, service.repository.get(str(job_id)), show_unverified, category, status
-        )
+        show_unverified = view == "raw" if show_unverified is None else show_unverified
+        job = service.repository.get(str(job_id))
+        if view == "review":
+            projection = review.review_report(data, job, category, bucket, status, show_unverified)
+        else:
+            projection = queries.comparison_report(data, job, show_unverified, category, status)
         return Response(
             service.exporter.report(projection),
             media_type="application/pdf",
             headers={
                 "Content-Disposition": 'attachment; filename="comparison-report.pdf"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @app.post("/api/v1/comparisons/{job_id}/report/marked")
+    def marked_report(
+        job_id: UUID,
+        request: Request,
+        service: Service,
+        ids: Annotated[list[str], Body(min_length=1, max_length=2000)],
+    ):
+        """Формирует PDF из выбранных логических строк без изменения результата."""
+        data = read_result(job_id, request, service)
+        if any(not re.fullmatch(r"r-[0-9a-f]{64}", value) for value in ids):
+            raise HTTPException(422, "Некорректный идентификатор различия")
+        job = service.repository.get(str(job_id))
+        try:
+            projection = review.review_report(data, job, ids=ids)
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from error
+        return Response(
+            service.exporter.report(projection),
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": 'attachment; filename="comparison-marked.pdf"',
                 "Cache-Control": "no-store",
             },
         )

@@ -1,3 +1,7 @@
 <!-- app/web/static/favicon.svg -->
-<!-- Локальный знак приложения без внешних ресурсов. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#2879ff"/><path d="M10 14h20M10 20h14M10 26h20" stroke="white" stroke-width="3" stroke-linecap="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="white" stroke="#5c6b7d" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="7" y="5" width="29" height="40" rx="2"/>
+  <path d="M13 16h17M13 23h17M13 30h12" fill="none"/>
+  <path d="M25 21h20l12 12v25H25z"/>
+  <path d="M45 21v12h12M31 40h20M31 47h20M31 54h15" fill="none"/>
+</svg>

@@ -67,7 +67,7 @@ def test_unverified_filters_include_ambiguous_matches_without_design_changes(
         page.locator(f"[data-upload={side}] [data-file-input]").set_input_files(str(path))
     page.locator("[data-start]").click()
     expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
-    expect(page.locator('[data-stat="unverified"]')).to_have_text("3")
+    expect(page.locator("[data-warning-text]")).to_contain_text("3 записей")
 
     expect(page.locator("[data-warning]")).to_be_visible()
     page.locator("[data-filter-toggle]").click()
@@ -81,7 +81,7 @@ def test_unverified_filters_include_ambiguous_matches_without_design_changes(
     expect(page.locator("[data-differences] [data-index]")).to_have_count(3)
     page.locator("[data-show-unverified-toggle]").uncheck()
     expect(page.locator("[data-differences] [data-index]")).to_have_count(1)
-    expect(page.locator('[data-stat="unverified"]')).to_have_text("3")
+    expect(page.locator("[data-warning-text]")).to_contain_text("3 записей")
 
     report = page.locator("[data-export-report]")
     for show in (False, True, False):
@@ -96,7 +96,7 @@ def test_unverified_filters_include_ambiguous_matches_without_design_changes(
         text = "".join(p.extract_text() for p in PdfReader(output).pages)
         assert ("Товар" in text) == show
         assert "70%" in text and "50%" in text
-        expect(page.locator('[data-stat="unverified"]')).to_have_text("3")
+        expect(page.locator("[data-warning-text]")).to_contain_text("3 записей")
     page.locator("[data-show-unverified]").click()
     expect(report).to_have_attribute(
         "href", __import__("re").compile(r"show_unverified=true(?:&|$)")
@@ -112,6 +112,7 @@ def test_report_button_alignment_download_and_reset(live_server, browser_page, t
     page.goto(url)
     button = page.locator("[data-export-report]")
     expect(button).not_to_have_attribute("href")
+    page.locator("[data-filter-toggle]").click()
     page.locator("[data-show-unverified-toggle]").uncheck()
     for side, amount in (("old", 70), ("new", 50)):
         path = pdf(tmp_path / f"{side}.pdf", [f"2.2. Advance payment is {amount}%."])
@@ -124,8 +125,9 @@ def test_report_button_alignment_download_and_reset(live_server, browser_page, t
     )
     report_box = button.bounding_box()
     pdf_box = page.locator("[data-viewer=old] [data-export-pdf]").bounding_box()
-    assert report_box["x"] < pdf_box["x"]
-    assert abs(report_box["y"] - pdf_box["y"]) < 2
+    marked_box = page.locator("[data-export-marked]").bounding_box()
+    assert abs(report_box["y"] - marked_box["y"]) < 2
+    assert marked_box["x"] < report_box["x"] and report_box["y"] < pdf_box["y"]
     with page.expect_download() as downloaded:
         button.click()
     output = tmp_path / "report.pdf"
@@ -194,7 +196,8 @@ def test_word_buttons_and_partial_notice_are_independent_of_pdf(
     page.goto(url)
     page.locator("[data-upload=old] [data-file-input]").set_input_files(str(a))
     page.locator("[data-upload=new] [data-file-input]").set_input_files(str(b))
-    page.locator("[data-ai-full]").check()
+    page.locator("[data-ai-unverified]").check()
+    page.locator("[data-filter-toggle]").click()
     page.locator("[data-start]").click()
     expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
     for side, kind in (("old", "docx"), ("new", partner_format)):
@@ -265,6 +268,7 @@ def test_external_bot_link_opens_ready_read_only_result(live_server, browser_pag
     expect(browser_page.locator("[data-reset]")).to_be_hidden()
     expect(browser_page.locator("[data-delete]")).to_be_hidden()
     expect(browser_page.locator("[data-start]")).to_be_hidden()
+    browser_page.locator("[data-filter-toggle]").click()
     expect(browser_page.locator("[data-show-unverified-toggle]")).to_be_visible()
     expect(browser_page.locator(".viewer__region--selected")).to_have_count(2)
     assert browser_page.request.post(
@@ -310,6 +314,9 @@ class TestPublisher:
 def live_server(settings):
     """Поднимает изолированный ASGI-сервер на свободном localhost-порту."""
     service = build_service(settings)
+    # Общий VLM проверяется отдельно: UI-тесты используют настоящий координатор
+    # и тестовый порт, который сохраняет неопределённость, а не подтверждает её.
+    service.verifier = AIReviewCoordinator(Reviewer(), AILimits())
     publisher = TestPublisher(service)
     service.publisher = publisher
     with socket.socket() as listener:
@@ -366,7 +373,8 @@ def test_upload_compare_view_search_export_and_reset(live_server, browser_page, 
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(url)
     expect(page.locator("[data-start]")).to_be_disabled()
-    expect(page.locator("[data-ai]")).not_to_be_checked()
+    expect(page.locator("[data-ai]")).to_be_checked()
+    expect(page.locator("[data-ai-full]")).to_have_count(0)
     screenshots = Path(".cache/screenshots")
     screenshots.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(screenshots / "empty.png"), full_page=True)
@@ -378,6 +386,7 @@ def test_upload_compare_view_search_export_and_reset(live_server, browser_page, 
     page.locator("[data-start]").click()
     expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
     expect(page.locator("[data-stat=total]")).to_have_text("1")
+    page.locator(".review-details > summary").click()
     expect(page.locator("[data-detail-old]")).to_have_text("70%")
     expect(page.locator("[data-detail-new]")).to_have_text("50%")
     for image in page.locator("[data-page-image]").all():
@@ -409,6 +418,8 @@ def test_upload_compare_view_search_export_and_reset(live_server, browser_page, 
     page.get_by_role("button", name="Понятно", exact=True).click()
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    assert page.locator("[data-bucket-filter]").first.bounding_box()["height"] >= 12
+    assert page.locator("[data-category-filter]").first.bounding_box()["height"] >= 12
     page.screenshot(path=str(screenshots / "mobile.png"), full_page=True)
     page.locator("[data-reset]").click()
     expect(page.locator("[data-start]")).to_be_disabled()
@@ -438,20 +449,90 @@ def test_invalid_file_and_api_error(live_server, browser_page, tmp_path):
     expect(page.locator("[data-start]")).to_be_enabled()
 
 
-@pytest.mark.parametrize(
-    "full,targeted,failure",
-    [
-        (False, False, False),
-        (True, False, False),
-        (False, True, False),
-        (True, True, False),
-        (True, False, True),
-    ],
-)
+def test_marked_rows_survive_pagination_and_filters_then_reset(live_server, browser_page, tmp_path):
+    """Отметки на разных страницах списка экспортируются независимо от фильтра и очищаются при сбросе."""
+    from playwright.sync_api import expect
+
+    from tests.factories import version
+    from tests.fakes import FakeExtractor
+
+    url, service = live_server
+    old, new = [
+        version([f"{i}. Сумма платежа {base + i} рублей." for i in range(1, 202)], "pdf")
+        for base in (10000, 20000)
+    ]
+    source = pdf(tmp_path / "many.pdf", ["Saved logical rows"])
+    for document in (old, new):
+        document.pages = document.pages[:1]
+        document.pdf = str(source)
+        for element in document.elements:
+            element.words = [
+                replace(word, region=replace(word.region, page=1)) for word in element.words
+            ]
+    service.extractor = FakeExtractor(old, new)
+    page = browser_page
+    page.goto(url)
+    for side in ("old", "new"):
+        page.locator(f"[data-upload={side}] [data-file-input]").set_input_files(str(source))
+    page.locator("[data-start]").click()
+    expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
+    expect(page.locator("[data-mark-difference]")).to_have_count(200)
+    page.locator("[data-mark-difference]").first.check()
+    page.locator("[data-load-more]").click()
+    expect(page.locator("[data-mark-difference]")).to_have_count(201)
+    page.locator("[data-mark-difference]").last.check()
+    expect(page.locator("[data-marked-count]")).to_have_text("2")
+    page.locator("[data-filter-toggle]").click()
+    choose_categories(page, "text_added")
+    expect(page.locator("[data-list-count]")).to_have_text("0")
+    expect(page.locator("[data-marked-count]")).to_have_text("2")
+    with page.expect_download() as downloaded:
+        page.locator("[data-export-marked]").click()
+    path = tmp_path / "marked.pdf"
+    downloaded.value.save_as(path)
+    text = "".join(p.extract_text() for p in PdfReader(path).pages)
+    assert all(value in text for value in ("10001", "20001", "10201", "20201"))
+    assert "10002" not in text
+    page.locator("[data-filter-reset]").click()
+    expect(page.locator("[data-mark-difference]").first).to_be_checked()
+    page.locator("[data-reset]").click()
+    expect(page.locator("[data-export-marked]")).to_be_disabled()
+    expect(page.locator("[data-marked-count]")).to_have_text("0")
+
+
+@pytest.mark.parametrize("action", ["new_job", "delete", "ttl"])
+def test_marked_selection_clears_on_lifecycle_changes(live_server, browser_page, tmp_path, action):
+    """Новое задание, удаление и истечение TTL очищают прежний набор отметок и ссылок."""
+    from playwright.sync_api import expect
+
+    page = browser_page
+    page.goto(live_server[0])
+    for side, value in (("old", 70), ("new", 50)):
+        source = pdf(tmp_path / f"{side}.pdf", [f"2.2. Advance payment {value}%."])
+        page.locator(f"[data-upload={side}] [data-file-input]").set_input_files(str(source))
+    page.locator("[data-start]").click()
+    expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
+    page.locator("[data-mark-difference]").first.check()
+    expect(page.locator("[data-export-marked]")).to_be_enabled()
+    if action == "ttl":
+        page.clock.install()
+        page.clock.fast_forward(3601 * 1000)
+        expect(page.locator("[data-retention]")).to_contain_text("Срок хранения истёк")
+    elif action == "delete":
+        page.locator("[data-delete]").click()
+    else:
+        page.locator("[data-start]").click()
+        expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
+        expect(page.locator("[data-mark-difference]").first).not_to_be_checked()
+    expect(page.locator("[data-marked-count]")).to_have_text("0")
+    expect(page.locator("[data-export-marked]")).to_be_disabled()
+
+
+@pytest.mark.parametrize("targeted,failure", [(False, False), (True, False), (True, True)])
 def test_ai_controls_and_visibility_export_without_recomparison(
-    live_server, browser_page, tmp_path, full, targeted, failure
+    live_server, browser_page, tmp_path, targeted, failure
 ):
-    """Четыре комбинации флагов и выключение пометок меняют проекции и оба PDF, сохраняя статистику."""
+    """Одна галочка включает только адресную проверку; видимость не меняет факты и оба PDF."""
     from playwright.sync_api import expect
 
     url, service = live_server
@@ -487,7 +568,7 @@ def test_ai_controls_and_visibility_export_without_recomparison(
     service.extractor.extract = uncertain_extract
     page = browser_page
     page.goto(url)
-    page.locator("[data-ai-full]").set_checked(full)
+    expect(page.locator("[data-ai-full]")).to_have_count(0)
     page.locator("[data-ai-unverified]").set_checked(targeted)
     for side, percent in [("old", "70"), ("new", "50")]:
         file = pdf(
@@ -502,28 +583,35 @@ def test_ai_controls_and_visibility_export_without_recomparison(
     ) as accepted:
         page.locator("[data-start]").click()
     job = accepted.value.json()
-    assert (job["ai_full"], job["ai_unverified"]) == (full, targeted)
+    assert (job["ai_full"], job["ai_unverified"]) == (False, targeted)
     expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
     expect(page.locator("[data-stat=total]")).to_have_text("1")
-    expect(page.locator("[data-stat=unverified]")).to_have_text("1")
-    expect(page.locator("[data-list-count]")).to_have_text("2")
+    expect(page.locator("[data-warning-text]")).to_contain_text("1 записей")
+    expect(page.locator("[data-list-count]")).to_have_text("1")
+    page.locator("[data-filter-toggle]").click()
+    if targeted:
+        page.locator("[data-ai-progress] > summary").click()
     if failure:
         expect(page.locator("[data-ai-retry]")).to_be_visible()
+        page.locator("[data-mark-difference]").first.check()
+        expect(page.locator("[data-marked-count]")).to_have_text("1")
         calls_before_retry = len(calls)
         failures["enabled"] = False
         page.locator("[data-ai-retry]").click()
+        expect(page.locator("[data-marked-count]")).to_have_text("0")
+        expect(page.locator("[data-export-marked]")).to_be_disabled()
         expect(page.locator("[data-cancel]")).to_be_visible()
         expect(page.locator("[data-cancel]")).to_be_hidden(timeout=60000)
         expect(page.locator("[data-ai-retry]")).to_be_hidden()
         assert len(calls) == calls_before_retry
-    if full or targeted:
+    if targeted:
         expect(page.locator("[data-ai-progress]")).to_be_visible()
         page.locator("[data-ai-details]").click()
         expect(page.locator("[data-ai-operations] p").first).to_be_visible()
     before_calls = len(calls), len(reviewer.calls)
     page.locator("[data-show-unverified-toggle]").uncheck()
     expect(page.locator("[data-list-count]")).to_have_text("1")
-    expect(page.locator("[data-stat=unverified]")).to_have_text("1")
+    expect(page.locator("[data-warning-text]")).to_contain_text("1 записей")
     assert page.locator(".viewer__region--warning").count() == 0
     for side in ("old", "new"):
         link = page.locator(f"[data-viewer={side}] [data-export-pdf]")
@@ -571,7 +659,11 @@ def test_real_contracts_matrix_and_visual_exports(live_server, browser_page, tmp
     job = accepted.value.json()
     expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=240000)
     result = service.storage.read_result(job["id"])
+    assert page.locator(".viewer__region--warning").count() == 0
     page.locator("[data-filter-toggle]").click()
+    # Геометрия части банковских реквизитов остаётся непроверенной: явно
+    # показываем эти записи, не меняя их статуса ради эталонной проверки.
+    page.locator("[data-show-unverified-toggle]").check()
     page.locator("[data-filter-all]").click()
     matrix = json.loads((originals / "golden-matrix.json").read_text(encoding="utf-8"))
     validation = validate_matrix(matrix, result)
@@ -583,6 +675,7 @@ def test_real_contracts_matrix_and_visual_exports(live_server, browser_page, tmp
     (output / "validation.json").write_text(
         json.dumps({"hashes": hashes, **validation}, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+    page.locator(".review-details > summary").click()
     matrix_entries = {entry["id"]: entry for entry in matrix["entries"]}
     for entry_id, filename in (
         ("SEED-001", "advance"),
@@ -598,8 +691,10 @@ def test_real_contracts_matrix_and_visual_exports(live_server, browser_page, tmp
             and d["old_text"] == old_value
             and d["new_text"].replace(" ", "") == new_value
         )
-        visible = [d for d in result["differences"] if d.get("active", True)]
-        index = next(i for i, d in enumerate(visible) if d["id"] == difference["id"])
+        from app.application.review import review_list
+
+        visible = review_list(result, show_unverified=True)["items"]
+        index = next(i for i, d in enumerate(visible) if difference["id"] in d["member_ids"])
         page.locator(f'[data-index="{index}"]').click()
         expect(page.locator("[data-detail-old]")).to_have_text(old_value)
         for image in page.locator("[data-page-image]").all():
@@ -795,7 +890,7 @@ def test_both_viewers_navigate_while_selected_image_is_pending(
         with page.expect_request(
             lambda request: "/correspondence/" in request.url and "difference_id=" in request.url
         ):
-            page.locator("[data-differences] button").click()
+            page.locator("[data-differences] [data-index]").click()
         expect(page.locator("[data-viewer=old] [data-page-number]")).to_have_value("6")
         expect(page.locator("[data-viewer=new] [data-page-number]")).to_have_value("4")
         assert held
@@ -812,5 +907,5 @@ def test_both_viewers_navigate_while_selected_image_is_pending(
     control = page.locator(f"[data-viewer={missing}] [data-page-number]")
     control.fill("1")
     control.press("Enter")
-    page.locator("[data-differences] button").click()
+    page.locator("[data-differences] [data-index]").click()
     expect(control).to_have_value("1")

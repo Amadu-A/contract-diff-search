@@ -1,0 +1,89 @@
+{
+  "base_commit": "0a241c504523134d9ddc374170aa94b39515adde",
+  "files": [
+    {
+      "path": "app/application/review.py",
+      "base_blob": null,
+      "sha256": "a554673ca47ada95af40717c15d9a8e02bf2ccc5a6284b96b19b972e9404feac",
+      "bytes": 18931
+    },
+    {
+      "path": "app/infrastructure/reports.py",
+      "base_blob": "93b28e77218639a64ae8891a87c49a03ac46264e",
+      "sha256": "7c5403837d5af4ce13d603079ee443a52da2cf9c0b3c9272c4dca8531362f83d",
+      "bytes": 18528
+    },
+    {
+      "path": "app/web/api.py",
+      "base_blob": "84ace2043075987c4d28a721d285d6becd78a1b0",
+      "sha256": "c8812042e3f03c3f1d757fab8a8b8e9588ab49d6350045b307c52f2ea80a433d",
+      "bytes": 29324
+    },
+    {
+      "path": "app/web/static/css/blocks/review.css",
+      "base_blob": null,
+      "sha256": "3eb73938fefea129fe79efbecf53b8b72aabc9467dc1787447b3cc790023c655",
+      "bytes": 7987
+    },
+    {
+      "path": "app/web/static/css/style.css",
+      "base_blob": "8a50ef17970eccafade4a293fd593e9e0e1d1b6b",
+      "sha256": "7518e0bf249b36be5ec3ad76114b30669b0281012d98ed6a7e1131b4a971eecb",
+      "bytes": 510
+    },
+    {
+      "path": "app/web/static/css/variables.css",
+      "base_blob": "717aade4210309208a7c68959e211241e63088fd",
+      "sha256": "cf26968e3e0f85e56adbef772f3d358ea667729a36249682e88b43a7d066a227",
+      "bytes": 533
+    },
+    {
+      "path": "app/web/static/favicon.svg",
+      "base_blob": "687bd9265f1e0e97e204f2389394dfee8449c019",
+      "sha256": "2a4fd14de943784f5de846aad1632286bc980ec52e6166db4f46fc0a958c33a3",
+      "bytes": 409
+    },
+    {
+      "path": "app/web/static/icons.svg",
+      "base_blob": "c681edaff9d233423793590f6d906ae056473056",
+      "sha256": "0ed7255bf9973c02c322d319dcc760c0c87061638aa2ee73a7f81a60a138b286",
+      "bytes": 1363
+    },
+    {
+      "path": "app/web/static/js/app.js",
+      "base_blob": "2a0a8360d55961679bab710212bca578bcc5163d",
+      "sha256": "5da305ba4fa2ccb7a0507cf085d4d948363cb3923e0327e756225b4d1a6229a9",
+      "bytes": 15969
+    },
+    {
+      "path": "app/web/static/js/features/results.js",
+      "base_blob": "7581966fc7e1336c738fffc500d7f25241f37f61",
+      "sha256": "f2b7fc66d2191c7d6fc35dccc756e445506bb54b12fdf6e135ac84a747347294",
+      "bytes": 21758
+    },
+    {
+      "path": "app/web/static/js/features/viewer.js",
+      "base_blob": "2ec79420420c081e90107f7e9716eb2b41143818",
+      "sha256": "19fa305085b2df1497c779f273c0483ed70141cf560139d54250ef1c30d1ecf8",
+      "bytes": 12972
+    },
+    {
+      "path": "app/web/templates/base.html",
+      "base_blob": "eaedd90d45597c3dd870355a60f1ba36c0bf959c",
+      "sha256": "480c8d5a2d0592bad1a6e4f098876c3bcedf54a330c15fdedf6ce93005de3b4b",
+      "bytes": 4028
+    },
+    {
+      "path": "app/web/templates/pages/comparison.html",
+      "base_blob": "8cece4fd73bfd3783f138c07e4888a287f9baa67",
+      "sha256": "27ccb5eb971cf44e4da12fa936312b9d2d47fb2ba96f11e4784a2dc5420d7181",
+      "bytes": 10386
+    },
+    {
+      "path": "tests/unit/test_review_projection.py",
+      "base_blob": null,
+      "sha256": "97096b3cd3f6fd611cc595a8a1622e2c5b83fddf3d3de04f9246000157f72aab",
+      "bytes": 8910
+    }
+  ]
+}

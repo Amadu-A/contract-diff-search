@@ -89,16 +89,19 @@ async function displayResult(job, run, quiet = false) {
   if (run !== generation) return;
   if (displayedJob !== job.id) {
     await Promise.all(viewers.map(viewer => viewer.setDocument(job.id, summary.documents[viewer.side], summary.exports[viewer.side])));
+    if (run !== generation) return;
     displayedJob = job.id;
   } else {
     viewers.forEach(viewer => { viewer.exports = summary.exports[viewer.side]; viewer.updateExports(); });
     await Promise.all(viewers.map(viewer => viewer.refreshRegions()));
+    if (run !== generation) return;
   }
-  await results.setResult(job.id, summary, quiet);
+  await results.setResult(job.id, summary, quiet, terminalStatus(job.status));
   if (run !== generation) return;
-  reportDownload.href = jobUrl(job.id, `/report?${results.filters()}`);
-  reportDownload.removeAttribute('aria-disabled');
+  results.updateReport();
   aiProgress.update(job, summary.ai_progress, summary.verification_metrics);
+  // Для обычного запуска полный режим не показывается даже в диагностике.
+  document.querySelector('[data-ai-mode-full]').hidden = !job.ai_full;
   document.querySelector('[data-delete]').hidden = readOnly;
   return summary;
 }
@@ -107,8 +110,21 @@ async function displayResult(job, run, quiet = false) {
 async function retryAI() {
   if (readOnly || !currentJob || busy) return;
   const run = ++generation;
-  currentJob = await apiRequest(jobUrl(currentJob.id, '/ai/retry'), {method:'POST'});
+  results.ready = false;
+  results.clearMarks();
+  results.updateReport();
+  results.renderList();
   setBusy(true);
+  try {
+    currentJob = await apiRequest(jobUrl(currentJob.id, '/ai/retry'), {method:'POST'});
+  } catch (error) {
+    results.ready = terminalStatus(currentJob.status);
+    results.updateReport();
+    results.updateMarked();
+    results.renderList();
+    setBusy(false);
+    throw error;
+  }
   progress.hidden = false;
   progress.classList.remove('progress--done');
   poll(currentJob.id, run);
@@ -124,7 +140,7 @@ const cards = [...document.querySelectorAll('[data-upload]')].map(root => new Up
 function setBusy(value) {
   busy = value;
   cards.forEach(card => card.setBusy(value));
-  for (const control of document.querySelectorAll('[data-ai-full],[data-ai-unverified]')) control.disabled = value;
+  for (const control of document.querySelectorAll('[data-ai-unverified]')) control.disabled = value;
   start.hidden = readOnly || value;
   cancel.hidden = readOnly || !value;
   updateFiles();
@@ -138,12 +154,14 @@ async function poll(id, run) {
     if (currentJob?.stage !== job.stage) event(job.stage);
     currentJob = job;
     aiProgress.update(job);
+    document.querySelector('[data-ai-mode-full]').hidden = !job.ai_full;
     document.querySelector('[data-stage]').textContent = job.stage;
     expires = job.expires;
     if (!terminalStatus(job.status)) {
       const revision = JSON.stringify(job.ai_progress || {});
       if (Object.keys(job.ai_progress || {}).length && revision !== lastAIRevision) {
         await displayResult(job, run, true);
+        if (run !== generation) return;
         lastAIRevision = revision;
       }
       pollTimer = setTimeout(() => poll(id, run), 1200);
@@ -152,10 +170,10 @@ async function poll(id, run) {
     setBusy(false);
     if (['completed','completed_with_warnings'].includes(job.status) || (displayedJob === id && ['cancelled','failed'].includes(job.status))) {
       const summary = await displayResult(job, run, displayedJob === id);
-      if (run !== generation) return;
+      if (run !== generation || !summary) return;
       progress.classList.add('progress--done');
       document.querySelector('[data-stage]').textContent = job.status === 'cancelled' ? 'Проверка отменена; сохранён частичный результат' : job.status === 'completed' ? 'Сравнение завершено' : 'Сравнение завершено с предупреждениями';
-      document.querySelector('[data-ai-status]').textContent = ({not_requested:'Без ИИ-проверки',completed:'Запланированные ИИ-операции выполнены',partial:'ИИ-проверка частичная; основной результат сохранён',running:'ИИ-проверка продолжается',failed:'ИИ-проверка завершилась ошибкой; основной результат сохранён'})[summary.ai_status] || '';
+      document.querySelector('[data-ai-status]').textContent = ({not_requested:'Без ИИ-проверки',completed:'ИИ-проверка завершена',partial:'ИИ-проверка частичная; основной результат сохранён',running:'ИИ-проверка продолжается',failed:'ИИ-проверка завершилась ошибкой; основной результат сохранён'})[summary.ai_status] || '';
       document.querySelector('[data-delete]').hidden = readOnly;
       event('Результат и доступные экспорты готовы');
     } else {
@@ -192,7 +210,8 @@ form.addEventListener('submit', async submitEvent => {
     if (currentJob) await apiRequest(jobUrl(currentJob.id), {method:'DELETE'}).catch(() => {});
     const body = new FormData();
     cards.forEach(card => body.append(card.root.dataset.upload, card.file));
-    body.append('ai_full', String(document.querySelector('[data-ai-full]').checked));
+    // Веб-интерфейс использует только адресную проверку. Контракт API сохранён.
+    body.append('ai_full', 'false');
     body.append('ai_unverified', String(document.querySelector('[data-ai-unverified]').checked));
     const job = await apiRequest('/api/v1/comparisons', {method:'POST', body});
     if (run !== generation) {
@@ -225,10 +244,7 @@ async function reset() {
   lastAIRevision = '';
   viewers.forEach(viewer => viewer.clear());
   cards.forEach(card => card.setFile(null, false));
-  document.querySelector('[data-ai-full]').checked = false;
-  document.querySelector('[data-ai-unverified]').checked = false;
-  document.querySelector('[data-show-unverified-toggle]').checked = true;
-  await results.setVisibility(true);
+  document.querySelector('[data-ai-unverified]').checked = true;
   document.querySelector('[data-delete]').hidden = true;
   progress.hidden = true;
   setBusy(false);
@@ -269,6 +285,7 @@ setInterval(() => {
     displayedJob = null;
     setBusy(false);
     currentJob = null;
+    document.querySelector('[data-delete]').hidden = true;
     document.querySelector('[data-retention]').textContent = readOnly ? 'Срок хранения истёк. Результат недоступен.' : 'Срок хранения истёк. Загрузите документы повторно.';
   }
 }, 1000);
