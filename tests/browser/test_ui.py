@@ -39,6 +39,13 @@ def choose_categories(page, *categories):
         checkbox.set_checked(checkbox.get_attribute("value") in categories)
 
 
+def set_ai(page, enabled):
+    """Меняет дополнительную настройку через справку, сохраняя основной экран компактным."""
+    page.locator("[data-help]").click()
+    page.locator("[data-ai-unverified]").set_checked(enabled)
+    page.get_by_role("button", name="Понятно", exact=True).click()
+
+
 def test_unverified_filters_include_ambiguous_matches_without_design_changes(
     live_server, browser_page, tmp_path
 ):
@@ -66,7 +73,10 @@ def test_unverified_filters_include_ambiguous_matches_without_design_changes(
     for side in ("old", "new"):
         page.locator(f"[data-upload={side}] [data-file-input]").set_input_files(str(path))
     page.locator("[data-start]").click()
-    expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
+    expect(page.locator("[data-stage]")).to_contain_text(
+        __import__("re").compile("Сравнение завершено|Фрагменты не удалось проверить"),
+        timeout=60000,
+    )
     expect(page.locator("[data-warning-text]")).to_contain_text("3 записей")
 
     expect(page.locator("[data-warning]")).to_be_visible()
@@ -111,6 +121,14 @@ def test_report_button_alignment_download_and_reset(live_server, browser_page, t
     url, _ = live_server
     page.goto(url)
     button = page.locator("[data-export-report]")
+    expect(page.locator(".header__guest")).to_have_count(0)
+    expect(page.locator("[data-notifications]")).to_be_hidden()
+    expect(page.locator(".ai-modes")).to_be_hidden()
+    expect(page.locator(".upload__symbol")).to_have_count(2)
+    expect(page.locator(".viewer__icon, .upload__file-icon")).to_have_count(0)
+    uploads_box = page.locator(".comparison-form__uploads").bounding_box()
+    start_box = page.locator("[data-start]").bounding_box()
+    assert start_box["x"] >= uploads_box["x"] + uploads_box["width"]
     expect(button).not_to_have_attribute("href")
     page.locator("[data-filter-toggle]").click()
     page.locator("[data-show-unverified-toggle]").uncheck()
@@ -118,7 +136,10 @@ def test_report_button_alignment_download_and_reset(live_server, browser_page, t
         path = pdf(tmp_path / f"{side}.pdf", [f"2.2. Advance payment is {amount}%."])
         page.locator(f"[data-upload={side}] [data-file-input]").set_input_files(str(path))
     page.locator("[data-start]").click()
-    expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
+    expect(page.locator("[data-stage]")).to_contain_text(
+        __import__("re").compile("Сравнение завершено|Фрагменты не удалось проверить"),
+        timeout=60000,
+    )
     expect(button).to_contain_text("Скачать отчёт")
     expect(button).to_have_attribute(
         "href", __import__("re").compile(r"show_unverified=false(?:&|$)")
@@ -196,10 +217,13 @@ def test_word_buttons_and_partial_notice_are_independent_of_pdf(
     page.goto(url)
     page.locator("[data-upload=old] [data-file-input]").set_input_files(str(a))
     page.locator("[data-upload=new] [data-file-input]").set_input_files(str(b))
-    page.locator("[data-ai-unverified]").check()
+    set_ai(page, True)
     page.locator("[data-filter-toggle]").click()
     page.locator("[data-start]").click()
-    expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
+    expect(page.locator("[data-stage]")).to_contain_text(
+        __import__("re").compile("Сравнение завершено|Фрагменты не удалось проверить"),
+        timeout=60000,
+    )
     for side, kind in (("old", "docx"), ("new", partner_format)):
         panel = page.locator(f"[data-viewer={side}]")
         expect(panel.locator("[data-export-pdf]")).to_have_text("Скачать PDF")
@@ -384,7 +408,10 @@ def test_upload_compare_view_search_export_and_reset(live_server, browser_page, 
     page.locator("[data-upload=new] [data-file-input]").set_input_files(str(new))
     expect(page.locator("[data-start]")).to_be_enabled()
     page.locator("[data-start]").click()
-    expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
+    expect(page.locator("[data-stage]")).to_contain_text(
+        __import__("re").compile("Сравнение завершено|Фрагменты не удалось проверить"),
+        timeout=60000,
+    )
     expect(page.locator("[data-stat=total]")).to_have_text("1")
     page.locator(".review-details > summary").click()
     expect(page.locator("[data-detail-old]")).to_have_text("70%")
@@ -475,7 +502,10 @@ def test_marked_rows_survive_pagination_and_filters_then_reset(live_server, brow
     for side in ("old", "new"):
         page.locator(f"[data-upload={side}] [data-file-input]").set_input_files(str(source))
     page.locator("[data-start]").click()
-    expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
+    expect(page.locator("[data-stage]")).to_contain_text(
+        __import__("re").compile("Сравнение завершено|Фрагменты не удалось проверить"),
+        timeout=60000,
+    )
     expect(page.locator("[data-mark-difference]")).to_have_count(200)
     page.locator("[data-mark-difference]").first.check()
     page.locator("[data-load-more]").click()
@@ -511,7 +541,10 @@ def test_marked_selection_clears_on_lifecycle_changes(live_server, browser_page,
         source = pdf(tmp_path / f"{side}.pdf", [f"2.2. Advance payment {value}%."])
         page.locator(f"[data-upload={side}] [data-file-input]").set_input_files(str(source))
     page.locator("[data-start]").click()
-    expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
+    expect(page.locator("[data-stage]")).to_contain_text(
+        __import__("re").compile("Сравнение завершено|Фрагменты не удалось проверить"),
+        timeout=60000,
+    )
     page.locator("[data-mark-difference]").first.check()
     expect(page.locator("[data-export-marked]")).to_be_enabled()
     if action == "ttl":
@@ -522,7 +555,10 @@ def test_marked_selection_clears_on_lifecycle_changes(live_server, browser_page,
         page.locator("[data-delete]").click()
     else:
         page.locator("[data-start]").click()
-        expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
+        expect(page.locator("[data-stage]")).to_contain_text(
+            __import__("re").compile("Сравнение завершено|Фрагменты не удалось проверить"),
+            timeout=60000,
+        )
         expect(page.locator("[data-mark-difference]").first).not_to_be_checked()
     expect(page.locator("[data-marked-count]")).to_have_text("0")
     expect(page.locator("[data-export-marked]")).to_be_disabled()
@@ -569,7 +605,7 @@ def test_ai_controls_and_visibility_export_without_recomparison(
     page = browser_page
     page.goto(url)
     expect(page.locator("[data-ai-full]")).to_have_count(0)
-    page.locator("[data-ai-unverified]").set_checked(targeted)
+    set_ai(page, targeted)
     for side, percent in [("old", "70"), ("new", "50")]:
         file = pdf(
             tmp_path / f"{side}.pdf",
@@ -584,13 +620,14 @@ def test_ai_controls_and_visibility_export_without_recomparison(
         page.locator("[data-start]").click()
     job = accepted.value.json()
     assert (job["ai_full"], job["ai_unverified"]) == (False, targeted)
-    expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
+    expect(page.locator("[data-stage]")).to_contain_text(
+        __import__("re").compile("Сравнение завершено|Фрагменты не удалось проверить"),
+        timeout=60000,
+    )
     expect(page.locator("[data-stat=total]")).to_have_text("1")
     expect(page.locator("[data-warning-text]")).to_contain_text("1 записей")
     expect(page.locator("[data-list-count]")).to_have_text("1")
     page.locator("[data-filter-toggle]").click()
-    if targeted:
-        page.locator("[data-ai-progress] > summary").click()
     if failure:
         expect(page.locator("[data-ai-retry]")).to_be_visible()
         page.locator("[data-mark-difference]").first.check()
@@ -605,9 +642,13 @@ def test_ai_controls_and_visibility_export_without_recomparison(
         expect(page.locator("[data-ai-retry]")).to_be_hidden()
         assert len(calls) == calls_before_retry
     if targeted:
-        expect(page.locator("[data-ai-progress]")).to_be_visible()
-        page.locator("[data-ai-details]").click()
-        expect(page.locator("[data-ai-operations] p").first).to_be_visible()
+        expect(page.locator("[data-ai-progress]")).to_be_hidden()
+        operations = page.request.get(
+            url + "/api/v1/comparisons/" + job["id"] + "/ai/operations"
+        ).json()
+        assert operations["items"] and all(
+            unit["mode"] == "unverified" for unit in operations["items"]
+        )
     before_calls = len(calls), len(reviewer.calls)
     page.locator("[data-show-unverified-toggle]").uncheck()
     expect(page.locator("[data-list-count]")).to_have_text("1")
@@ -657,7 +698,10 @@ def test_real_contracts_matrix_and_visual_exports(live_server, browser_page, tmp
     ) as accepted:
         page.locator("[data-start]").click()
     job = accepted.value.json()
-    expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=240000)
+    expect(page.locator("[data-stage]")).to_contain_text(
+        __import__("re").compile("Сравнение завершено|Фрагменты не удалось проверить"),
+        timeout=240000,
+    )
     result = service.storage.read_result(job["id"])
     assert page.locator(".viewer__region--warning").count() == 0
     page.locator("[data-filter-toggle]").click()
@@ -753,7 +797,10 @@ def test_multiple_filters_report_and_missing_side_navigation(live_server, browse
     for side, doc in (("old", old), ("new", new)):
         page.locator(f"[data-upload={side}] [data-file-input]").set_input_files(doc.pdf)
     page.locator("[data-start]").click()
-    expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
+    expect(page.locator("[data-stage]")).to_contain_text(
+        __import__("re").compile("Сравнение завершено|Фрагменты не удалось проверить"),
+        timeout=60000,
+    )
     page.get_by_role("button", name="Фильтры", exact=True).click()
     choose_categories(page, "text_deleted", "number_modified")
     expect(page.locator("[data-list-count]")).to_have_text("2")
@@ -802,7 +849,10 @@ def test_real_six_to_four_pages_selection_and_filters(live_server, browser_page,
     for side, path in zip(("old", "new"), files, strict=True):
         page.locator(f"[data-upload={side}] [data-file-input]").set_input_files(str(path))
     page.locator("[data-start]").click()
-    expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=180000)
+    expect(page.locator("[data-stage]")).to_contain_text(
+        __import__("re").compile("Сравнение завершено|Фрагменты не удалось проверить"),
+        timeout=180000,
+    )
     expect(page.locator("[data-viewer=old] [data-page-count]")).to_have_text("/ 6")
     expect(page.locator("[data-viewer=new] [data-page-count]")).to_have_text("/ 4")
     expect(page.locator("[data-viewer=old] [data-export-word]")).to_be_visible()
@@ -871,7 +921,10 @@ def test_both_viewers_navigate_while_selected_image_is_pending(
     page.locator("[data-upload=old] [data-file-input]").set_input_files(str(upload_old))
     page.locator("[data-upload=new] [data-file-input]").set_input_files(new.pdf)
     page.locator("[data-start]").click()
-    expect(page.locator("[data-stage]")).to_contain_text("Сравнение завершено", timeout=60000)
+    expect(page.locator("[data-stage]")).to_contain_text(
+        __import__("re").compile("Сравнение завершено|Фрагменты не удалось проверить"),
+        timeout=60000,
+    )
     page.locator("[data-filter-toggle]").click()
     choose_categories(page, category)
     expect(page.locator("[data-list-count]")).to_have_text("1")

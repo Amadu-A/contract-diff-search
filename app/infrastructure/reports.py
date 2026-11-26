@@ -2,6 +2,7 @@
 """Многостраничный кириллический PDF «Было / Стало» по готовой прикладной проекции."""
 
 import io
+import re
 from datetime import datetime, timedelta, timezone
 from functools import cache, partial
 from pathlib import Path
@@ -344,9 +345,12 @@ def _render_review(report: dict) -> bytes:
         spaceAfter=7,
     )
     small = ParagraphStyle("review-note", parent=body, fontSize=8, leading=11, spaceAfter=5)
+    identifier = ParagraphStyle("review-identifier", parent=body, wordWrap="CJK")
 
     def p(value, style=body):
         """Экранирует текст ячейки и сохраняет явные переносы строк."""
+        if style is body and re.search(r"[a-fA-F0-9]{32,}", str(value)):
+            style = identifier
         return Paragraph(escape(str(value)).replace("\n", "<br/>"), style)
 
     def header(canvas, document):
@@ -425,6 +429,11 @@ def _render_review(report: dict) -> bytes:
             )
             pages = [", ".join(map(str, item[side + "_pages"])) or "—" for side in ("old", "new")]
             old, new = item.get("old_text") or "—", item.get("new_text") or "—"
+            if key == "signatures":
+                old = old.replace("Дата и время подписания:", "Подписано:")
+                new = new.replace("Дата и время подписания:", "Подписано:")
+            if item.get("display_note"):
+                old, new = item["display_note"], "См. изображения документов"
             if key == "unverified":
                 location += "\nНе подтверждено"
                 if item.get("reason"):

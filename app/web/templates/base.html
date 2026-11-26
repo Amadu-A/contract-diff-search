@@ -16,13 +16,16 @@
     <a class="header__brand" href="/" aria-label="Сверка документов, главная"><span class="header__logo"><img src="/static/favicon.svg" alt=""></span><span class="header__title">Сверка документов<small>Сравнение редакций договоров</small></span></a>
     <nav class="header__menu" aria-label="Меню приложения">
       <button class="button button--icon" type="button" data-help aria-label="Справка">{{ icon('help') }}</button>
-      <button class="button button--icon" type="button" data-notifications aria-label="Уведомления">{{ icon('bell') }}<span class="header__dot" data-notification-dot hidden></span></button>
-      <span class="header__guest">Гостевой режим<span>Без сохранения истории</span></span>
+      <button class="button button--icon" type="button" data-reset aria-label="Начать заново" title="Начать заново">⟳</button>
     </nav>
   </header>
   <main class="page__content">{% block content %}{% endblock %}</main>
   <dialog class="dialog" data-help-dialog>
     <h2>Как сравнить документы</h2>
+    <fieldset class="ai-modes"><legend class="visually-hidden">Дополнительная проверка</legend>
+      <label class="toggle"><input class="toggle__input" type="checkbox" name="ai_unverified" data-ai data-ai-unverified checked><span class="toggle__track"></span><span><strong>Использовать ИИ</strong><small>Перепроверка сомнительных фрагментов</small></span></label>
+    </fieldset>
+
     <p>Загрузите нашу редакцию и редакцию контрагента. Поддерживаются DOC, DOCX и PDF: до {{ max_file_mb }} МБ и {{ max_pages }} страниц на файл.</p>
     <p>Сканы распознаются автоматически на русском и английском. «Использовать ИИ» включает только адресную проверку сомнительных фрагментов и может увеличить время обработки.</p>
     <p>Серым отмечены изменения, зелёным — добавления, пунктиром — непроверенные области. Непроверенные области скрыты по умолчанию. Выбор различия открывает соответствующие места обеих редакций.</p>
@@ -31,6 +34,7 @@
     <p>Файлы удаляются через час после завершения. Итоговые документы скачиваются отдельными копиями. Криптографическая действительность подписей не проверяется.</p>
     <form method="dialog"><button class="button button--primary">Понятно</button></form>
   </dialog>
+  <button type="button" data-notifications hidden></button><span data-notification-dot hidden></span>
   <dialog class="dialog" data-events-dialog>
     <h2>События текущего задания</h2>
     <ol class="dialog__events" data-events><li>Сравнение ещё не запускалось</li></ol>

@@ -150,6 +150,86 @@ def test_filters_and_selected_reports_share_rows(example):
         review_report(example, job(), ids=[warning["review_id"]])
 
 
+@pytest.mark.parametrize("bare", [False, True])
+def test_short_certificate_labels_count_as_one_signature(example, bare):
+    """Краткие поля подписи не увеличивают счётчик содержания; дата и время идут вместе."""
+    example["differences"] = example["differences"][:5]
+    example["old"]["elements"] = example["old"]["elements"][:4]
+    example["new"]["elements"] = example["new"]["elements"][:4]
+    for side in ("old", "new"):
+        for i, item in enumerate(example[side]["elements"][1:]):
+            item["text"] = (
+                item["text"]
+                .replace("Серийный номер сертификата:", "Сертификат:")
+                .replace("Дата подписания:", "Дата:")
+                .replace("Время подписания:", "Время:")
+            )
+            if bare and i > 0:
+                item["text"] = item["text"].split(": ", 1)[1]
+    rows = review_rows(example)
+    assert review_statistics(rows)["content"] == 1
+    signatures = [r for r in rows if r["bucket"] == "signatures"]
+    assert len(signatures) == 1
+    assert "19.11.2026 10:40" in signatures[0]["old_text"]
+
+
+def test_stamp_note_hides_technical_reason_but_preserves_evidence(example):
+    """Печать требует визуальной проверки; SSIM и одинаковые описания не являются текстовой правкой."""
+    graphic = {
+        **diff("stamp", None, None, "", "", "graphic_modified"),
+        "old_text": "Цветная печать",
+        "new_text": "Цветная печать",
+        "old_regions": [region(7)],
+        "new_regions": [region(7)],
+        "reason": "Локальный SSIM: 0.9335",
+    }
+    example["differences"] = [graphic]
+    row = review_rows(example)[0]
+    assert row["display_note"] == "Печать/подпись отличаются — проверьте визуально"
+    assert "SSIM" not in row["reason"]
+    assert row["members"][0]["reason"] == graphic["reason"]
+    text = "".join(
+        p.extract_text()
+        for p in PdfReader(io.BytesIO(render_report(review_report(example, job())))).pages
+    )
+    assert "SSIM" not in text
+
+
+def test_certificate_in_one_multiline_element_and_long_id(example):
+    """Единый блок подписи сохраняет длинный сертификат при посимвольном переносе PDF."""
+    token = "abcdef0123456789" * 12 + "ea02"
+    old = element("signature-a", f"Сертификат: {token}\nДата: 25.11.2026\nВремя: 12:30", 1)
+    new = element("signature-b", f"Сертификат: {token}ff\nДата: 26.11.2026\nВремя: 13:40", 1)
+    example["old"]["elements"] = [old]
+    example["new"]["elements"] = [new]
+    example["differences"] = [diff("certificate", old, new, old["text"], new["text"])]
+    report = review_report(example, job())
+    assert report["statistics"]["content"] == 0
+    assert report["statistics"]["signatures"] == 1
+    assert "25.11.2026 12:30" in report["differences"][0]["old_text"]
+    pdf = render_report(report)
+    text = "".join(p.extract_text() for p in PdfReader(io.BytesIO(pdf)).pages)
+    assert token in "".join(text.split())
+    assert "Подписано: 25.11.2026 12:30" in text
+    import pdfplumber
+
+    with pdfplumber.open(io.BytesIO(pdf)) as document:
+        assert all(
+            0 <= c["x0"] < c["x1"] <= page.width for page in document.pages for c in page.chars
+        )
+
+
+@pytest.mark.parametrize("missing", [(1, 2, 3), (1,), (2,)])
+def test_signature_without_geometry_uses_unique_adjacent_certificate(example, missing):
+    """Отсутствие геометрии полей не превращает однозначный блок подписи в договорные условия."""
+    for side in ("old", "new"):
+        for i in missing:
+            example[side]["elements"][i]["words"] = []
+    counts = review_statistics(review_rows(example))
+    assert counts["content"] == 2  # Срок и ИНН остаются содержанием договора.
+    assert counts["signatures"] == 1
+
+
 def test_unrelated_signing_date_and_equal_graphic_descriptions_not_suppressed(example):
     old = element("da", "Дата подписания: 19.11.2026", 2, section="1")
     new = element("db", "Дата подписания: 23.11.2026", 2, section="1")

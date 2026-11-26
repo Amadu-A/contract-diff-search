@@ -8,11 +8,7 @@
     {% set side='new' %}{% set title='Редакция контрагента' %}{% set symbol='▣' %}{% include 'components/upload.html' %}
   </div>
   <div class="comparison-form__actions">
-    <fieldset class="ai-modes"><legend class="visually-hidden">Дополнительная проверка</legend>
-      <label class="toggle"><input class="toggle__input" type="checkbox" name="ai_unverified" data-ai data-ai-unverified checked><span class="toggle__track"></span><span><strong>Использовать ИИ</strong><small>Перепроверка сомнительных фрагментов</small></span></label>
-    </fieldset>
-    <button class="button" type="button" data-reset>⟳ Сбросить</button>
-    <button class="button button--primary" type="submit" data-start disabled>Сравнить документы</button>
+    <button class="button button--compare" type="submit" data-start disabled>Сравнить документы</button>
     <button class="button" type="button" data-cancel hidden>Отменить</button>
   </div>
 </form>
@@ -20,10 +16,11 @@
 <div class="progress" role="status" aria-live="polite" data-progress hidden><span class="progress__spinner"></span><strong data-stage>В очереди</strong><span data-ai-status></span></div>
 <details class="ai-progress" data-ai-progress hidden aria-label="Статус ИИ-проверки">
   <summary>Подробности ИИ-проверки</summary>
-  <header><h2 class="visually-hidden">Статус ИИ-проверки</h2><button class="button" type="button" data-ai-details>Подробнее</button><button class="button" type="button" data-ai-retry hidden>Повторить незавершённые проверки ИИ</button></header>
+  <header><h2 class="visually-hidden">Статус ИИ-проверки</h2><button class="button" type="button" data-ai-details>Подробнее</button></header>
   <p data-ai-mode-full></p><p data-ai-mode-unverified></p><p data-ai-resolution></p>
   <div data-ai-operations hidden></div>
 </details>
+<button class="button" type="button" data-ai-retry hidden>Повторить незавершённые проверки ИИ</button>
 <section class="review-summary" aria-label="Сводка сравнения">
   <div class="review-summary__counts" aria-live="polite">
     <strong>Подтверждено: <span data-stat="total">—</span></strong>
@@ -38,7 +35,7 @@
     <a class="button button--primary" data-export-report aria-disabled="true">⤓ Скачать отчёт</a>
   </div>
 </section>
-<aside class="review-warning" data-warning hidden role="status"><span data-warning-text></span><button class="button button--quiet" type="button" data-show-unverified>Показать области</button></aside>
+<aside class="review-warning" data-warning hidden role="status"><span data-warning-text></span><button class="button button--quiet" type="button" data-show-unverified>Показать эти места</button></aside>
 <section class="workspace" aria-label="Сравнение редакций">
   <aside class="differences" aria-label="Найденные различия">
     <header class="differences__header"><h2>Различия <span data-list-count>0</span></h2><button class="button differences__filter-toggle" type="button" data-filter-toggle aria-label="Фильтры" aria-expanded="false">☷ Фильтры</button></header>

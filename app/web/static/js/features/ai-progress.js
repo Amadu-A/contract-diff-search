@@ -20,7 +20,7 @@ export class AIProgress {
   /** Обновляет счётчики из сохранённого backend checkpoint; неизвестное не считается выполненным. */
   update(job, reports = job.ai_progress || {}, metrics = {}) {
     this.job = job;
-    this.root.hidden = !job.ai_full && !job.ai_unverified;
+    this.root.hidden = true;
     for (const [mode, title] of [['full','Полная проверка документов'],['unverified','Проверка непроверенных областей']]) {
       const report = reports[mode] || {};
       const status = report.status || (job[`ai_${mode}`] ? 'queued' : 'not_requested');

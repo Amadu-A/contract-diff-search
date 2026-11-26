@@ -172,7 +172,7 @@ async function poll(id, run) {
       const summary = await displayResult(job, run, displayedJob === id);
       if (run !== generation || !summary) return;
       progress.classList.add('progress--done');
-      document.querySelector('[data-stage]').textContent = job.status === 'cancelled' ? 'Проверка отменена; сохранён частичный результат' : job.status === 'completed' ? 'Сравнение завершено' : 'Сравнение завершено с предупреждениями';
+      document.querySelector('[data-stage]').textContent = job.status === 'cancelled' ? 'Проверка отменена; сохранён частичный результат' : job.status === 'completed' ? 'Сравнение завершено' : 'Фрагменты не удалось проверить автоматически — посмотрите их глазами';
       document.querySelector('[data-ai-status]').textContent = ({not_requested:'Без ИИ-проверки',completed:'ИИ-проверка завершена',partial:'ИИ-проверка частичная; основной результат сохранён',running:'ИИ-проверка продолжается',failed:'ИИ-проверка завершилась ошибкой; основной результат сохранён'})[summary.ai_status] || '';
       document.querySelector('[data-delete]').hidden = readOnly;
       event('Результат и доступные экспорты готовы');
@@ -293,7 +293,7 @@ setInterval(() => {
 /** Открывает готовое задание по одноразовому билету; OCR и обработка не запускаются. */
 async function openResult() {
   form.querySelector('.comparison-form__uploads').hidden = true;
-  form.querySelector('.ai-modes').hidden = true;
+  document.querySelector('.ai-modes').hidden = true;
   document.querySelector('[data-reset]').hidden = true;
   document.querySelector('[data-read-only-note]').hidden = false;
   setBusy(false);

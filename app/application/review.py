@@ -23,7 +23,7 @@ SIGNATURE_FIELD = re.compile(
     r"идентификатор\s+(?:электронной\s+)?подписи|"
     r"сертификат\s+(?:ключа\s+проверки\s+)?электронной\s+подписи|"
     r"владелец\s+сертификата|срок\s+действия\s+сертификата|"
-    r"дата\s+и\s+время\s+подписания|дата\s+подписания|время\s+подписания)"
+    r"дата\s+и\s+время\s+подписания|дата\s+подписания|время\s+подписания|дата|время|подписано)"
     r"\s*[:：]\s*\S",
     re.IGNORECASE,
 )
@@ -33,7 +33,10 @@ SIGNATURE_MARKER = re.compile(
     r"информация\s+об\s+электронной\s+подписи)\b",
     re.IGNORECASE,
 )
-CERTIFICATE_ID = re.compile(r"^\s*сертификат\s*:\s*[a-f0-9:\s-]{16,}\s*$", re.IGNORECASE)
+CERTIFICATE_ID = re.compile(r"^\s*сертификат\s*[:：]?\s*[a-f0-9:\s-]{16,}\s*$", re.IGNORECASE)
+SIGNING_VALUE = re.compile(
+    r"^\s*\d{2}[.]\d{2}[.]\d{4}(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?\s*$|^\s*\d{1,2}:\d{2}(?::\d{2})?\s*$"
+)
 GRAPHIC_SIGNATURE = re.compile(r"цветная печать|рукописная подпись", re.IGNORECASE)
 SHARED_UNIT = re.compile(
     r"^([ \t]+(?:день|дня|дней|суток|сутки|месяц(?:а|ев)?|год(?:а|ов)?|лет|"
@@ -93,6 +96,7 @@ def _signature_elements(elements: list[dict]) -> dict[str, str]:
     """Ограничивает эвристику отдельными полями с явным происхождением."""
     explicit = []
     conditional = []
+    combined = set()
     for element in elements:
         text = element.get("text", "").strip()
         if element.get("attributes", {}).get("signature_block"):
@@ -103,21 +107,58 @@ def _signature_elements(elements: list[dict]) -> dict[str, str]:
         # Не маркируем полноценный нумерованный договорный абзац.
         if re.match(r"^\d+(?:\.\d+)*[.)]?\s", text):
             continue
-        if SIGNATURE_MARKER.match(text) or CERTIFICATE_ID.fullmatch(text):
+        lines = text.splitlines()
+        bundled = (
+            len(lines) > 1
+            and CERTIFICATE_ID.fullmatch(lines[0])
+            and all(
+                SIGNATURE_FIELD.match(line) or SIGNING_VALUE.fullmatch(line) for line in lines[1:]
+            )
+        )
+        if bundled:
+            combined.add(element["id"])
+        if SIGNATURE_MARKER.match(text) or CERTIFICATE_ID.fullmatch(text) or bundled:
             explicit.append(element)
-        elif SIGNATURE_FIELD.match(text):
-            if NEEDS_SIGNATURE_CONTEXT.match(text):
+        elif SIGNATURE_FIELD.match(text) or SIGNING_VALUE.fullmatch(text):
+            if (
+                NEEDS_SIGNATURE_CONTEXT.match(text)
+                or SIGNING_VALUE.fullmatch(text)
+                or re.match(r"^подписано", text, re.I)
+            ):
                 conditional.append(element)
             else:
                 explicit.append(element)
     accepted = list(explicit)
+    positions = {element["id"]: i for i, element in enumerate(elements)}
+    adjacent = {}
+    associated = {}
     for element in conditional:
         bounds = _element_bounds(element)
-        if any(
-            e.get("section", "") == element.get("section", "") and _near(bounds, _element_bounds(e))
+        nearby = [
+            e
             for e in explicit
-        ):
+            if e.get("section", "") == element.get("section", "")
+            and _near(bounds, _element_bounds(e))
+        ]
+        if nearby:
             accepted.append(element)
+            if len(nearby) == 1:
+                associated[element["id"]] = nearby[0]["id"]
+        else:
+            anchors = [
+                e
+                for e in explicit
+                if e.get("section", "") == element.get("section", "")
+                and abs(positions[e["id"]] - positions[element["id"]]) <= 3
+                and (not bounds or not _element_bounds(e))
+            ]
+            if len(anchors) == 1:
+                anchor = anchors[0]["id"]
+                adjacent[element["id"]] = adjacent[anchor] = "adjacent:" + anchor
+                accepted.append(element)
+    for field, anchor in associated.items():
+        if anchor in adjacent:
+            adjacent[field] = adjacent[anchor]
     blocks = []
     mapped = {}
     for element in sorted(
@@ -126,11 +167,19 @@ def _signature_elements(elements: list[dict]) -> dict[str, str]:
             ((p, *box[1:2], box[0]) for p, box in _element_bounds(e).items()), default=(10**9, 0, 0)
         ),
     ):
+        if element["id"] in adjacent:
+            mapped[element["id"]] = adjacent[element["id"]]
+            continue
         explicit_id = element.get("attributes", {}).get("signature_block")
         if explicit_id:
             mapped[element["id"]] = "explicit:" + explicit_id
             continue
-        field = element.get("text", "").split(":", 1)[0].strip().casefold()
+        text = element.get("text", "")
+        field = (
+            ("дата" if "." in text else "время")
+            if SIGNING_VALUE.fullmatch(text)
+            else re.split("[:：]", text, maxsplit=1)[0].strip().casefold()
+        )
         found = next(
             (
                 block
@@ -159,6 +208,7 @@ def _signature_elements(elements: list[dict]) -> dict[str, str]:
         if element["id"] in mapped
         and (
             element in conditional
+            or element["id"] in combined
             or element.get("attributes", {}).get("signature_block")
             or SIGNATURE_MARKER.match(element.get("text", ""))
             or re.search(
@@ -285,7 +335,15 @@ def _logical_text(items: list[dict], side: str, elements: dict, bucket: str) -> 
         if key not in seen:
             values.append(value)
             seen.add(key)
-    return "\n".join(values)
+    text = "\n".join(values)
+    if bucket == "signatures":
+        text = re.sub(
+            r"(?im)^Дата(?: подписания)?\s*[:：]\s*([^\n]+)\nВремя(?: подписания)?\s*[:：]\s*([^\n]+)",
+            r"Дата и время подписания: \1 \2",
+            text,
+        )
+        text = re.sub(r"(?m)^(\d{2}\.\d{2}\.\d{4})\n(\d{1,2}:\d{2}(?::\d{2})?)$", r"\1 \2", text)
+    return text
 
 
 def _shared_unit(items: list[dict], elements: dict) -> dict[str, str]:
@@ -340,6 +398,9 @@ def _row(items: list[dict], bucket: str, elements: dict) -> dict:
         old_text=_logical_text(items, "old", elements, bucket),
         new_text=_logical_text(items, "new", elements, bucket),
     )
+    if bucket == "signatures" and anchor["category"].startswith("graphic_"):
+        result["display_note"] = "Печать/подпись отличаются — проверьте визуально"
+        result["reason"] = result["display_note"]
     if bucket == "signatures" and len(items) > 1:
         result["title"] = "Изменились сведения о подписи / сертификате"
     elif bucket == "content" and len(items) > 1:

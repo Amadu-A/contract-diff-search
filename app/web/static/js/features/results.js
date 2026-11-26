@@ -330,7 +330,13 @@ export class Results {
     const title = document.createElement('strong');
     title.textContent = item.title;
     summary.append(title);
-    for (const [side, label] of [['old','Было'],['new','Стало']]) {
+    if (item.display_note) {
+      const note = document.createElement('span');
+      note.className = 'review-diff-value';
+      note.textContent = item.display_note;
+      summary.append(note);
+    }
+    for (const [side, label] of item.display_note ? [] : [['old','Было'],['new','Стало']]) {
       const line = document.createElement('span');
       line.className = `review-diff-value review-diff-value--${side}`;
       const caption = document.createElement('b');
