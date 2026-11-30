@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from pypdf import PdfReader
 
-from app.domain.models import Difference
+from app.domain.models import Difference, VisualRegion
 from app.infrastructure.exports import DocumentExporter
 from app.web.api import INTEGRATION, create_app
 from tests.factories import pdf
@@ -18,11 +18,89 @@ from tests.functional.test_comparison_report import report_job
 pytest_plugins = ("tests.functional.test_lifecycle",)
 
 
+def test_handwritten_warning_is_visible_in_report_when_ordinary_warnings_hidden(
+    client, service, tmp_path
+):
+    """Важная оговорка скачивается с честным статусом, обычный OCR-шум скрыт."""
+    job_id = report_job(client, service, tmp_path)
+    result = service.storage.restore_result(job_id)
+    result.differences = [
+        Difference(
+            "hand-note",
+            "unverified_region",
+            "Новая рукописная отметка — важно проверить",
+            new_text="Содержательная рукописная отметка: требуется прочитать исходное изображение",
+            new_regions=[VisualRegion(1, 50, 100, 300, 150)],
+            status="unverified",
+            subcategories=["handwritten_content"],
+            unverified_reason="unreadable_image",
+        ),
+        Difference(
+            "noise",
+            "unverified_region",
+            "ОБЫЧНЫЙ_ШУМ_OCR",
+            new_text="ОБЫЧНЫЙ_ШУМ_OCR",
+            status="unverified",
+        ),
+    ]
+    service.storage.write_result(job_id, result)
+    base = f"/api/v1/comparisons/{job_id}"
+    response = client.get(base + "/differences?view=review&show_unverified=false&bucket=content")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["statistics"]["total"] == 0
+    assert data["items"][0]["important"]
+    assert len(data["items"]) == 1
+    report = client.get(base + "/report?view=review&show_unverified=false&bucket=content")
+    assert report.status_code == 200
+    text = "\n".join(page.extract_text() for page in PdfReader(io.BytesIO(report.content)).pages)
+    text = " ".join(text.split())
+    assert "рукописная отметка" in text
+    assert "Не подтверждено" in text
+    assert "ОБЫЧНЫЙ_ШУМ_OCR" not in text
+
+
 def review_ids(client, base):
     """Получает действующие идентификаторы из той же проекции, что показывает UI."""
     response = client.get(base + "/differences?view=review")
     assert response.status_code == 200, response.text
     return [item["review_id"] for item in response.json()["items"]]
+
+
+def test_important_report_note_precedes_signatures_without_duplicate_title(
+    client, service, tmp_path
+):
+    """Важное предупреждение находится в начале PDF; название графики не повторяется в ячейке."""
+    job_id = report_job(client, service, tmp_path)
+    result = service.storage.restore_result(job_id)
+    result.differences = [
+        Difference(
+            "note",
+            "unverified_region",
+            "Важная рукописная оговорка",
+            new_text="Нужно прочитать исходник",
+            status="unverified",
+            subcategories=["handwritten_content"],
+        ),
+        Difference(
+            "stamp",
+            "graphic_added",
+            "ТЕСТОВАЯПЕЧАТЬ",
+            new_text="Цветная печать",
+            new_regions=[VisualRegion(1, 50, 100, 150, 200)],
+        ),
+    ]
+    service.storage.write_result(job_id, result)
+    response = client.get(
+        f"/api/v1/comparisons/{job_id}/report?view=review&show_unverified=false&bucket=content&bucket=signatures"
+    )
+    assert response.status_code == 200
+    text = " ".join(
+        " ".join(p.extract_text() for p in PdfReader(io.BytesIO(response.content)).pages).split()
+    )
+    assert text.index("Важные непроверенные отметки") < text.index("Подписи и печати —")
+    assert "Не подтверждено" in text
+    assert text.replace(" ", "").count("ТЕСТОВАЯПЕЧАТЬ") == 1
 
 
 def test_marked_uses_saved_rows_ignores_filters_and_keeps_raw_contract(client, service, tmp_path):

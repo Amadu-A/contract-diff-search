@@ -9,7 +9,7 @@ from collections.abc import Iterable
 
 from app.domain.models import ComparisonJob, DocumentError, JobStatus
 from app.domain.text import EquivalenceGroups, canonicalize
-from app.domain.visibility import is_unverified
+from app.domain.visibility import is_important, is_unverified
 
 CONTENT = frozenset(
     {"number_modified", "text_modified", "text_added", "text_deleted", "table_modified"}
@@ -383,6 +383,7 @@ def _row(items: list[dict], bucket: str, elements: dict) -> dict:
     result = {k: v for k, v in anchor.items() if not k.startswith("_")}
     result.update(
         bucket=bucket,
+        important=any(is_important(item) for item in items),
         member_ids=ids,
         categories=sorted({item["category"] for item in items}),
         members=[{k: v for k, v in item.items() if not k.startswith("_")} for item in items],
@@ -528,7 +529,12 @@ def review_rows(data: dict) -> list[dict]:
             bool(set(item["categories"]) & {"number_modified", "text_added", "text_deleted"})
             or bool(PRIORITY_TEXT.search(item["old_text"] + " " + item["new_text"]))
         )
-        return BUCKETS.index(item["bucket"]), not important, _page_sort(item)
+        return (
+            not item.get("important"),
+            BUCKETS.index(item["bucket"]),
+            not important,
+            _page_sort(item),
+        )
 
     return sorted(rows, key=order)
 
@@ -556,8 +562,10 @@ def filter_rows(
     return [
         row
         for row in rows
-        if (show_unverified or row["bucket"] != "unverified")
-        and (not buckets or row["bucket"] in buckets)
+        if (show_unverified or row.get("important") or row["bucket"] != "unverified")
+        and (
+            not buckets or row["bucket"] in buckets or row.get("important") and "content" in buckets
+        )
         and (
             not categories
             or categories.intersection(row["categories"])

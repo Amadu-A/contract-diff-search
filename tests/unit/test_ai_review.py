@@ -549,7 +549,9 @@ def test_visual_acceptance_requires_more_than_confidence(failure):
     merge_reply(result, unit, reply)
     assert statistics(result.differences)["total"] == 0
     assert statistics(result.differences)["unverified"] == 1
-    assert any(d.status == "needs_review" for d in result.differences)
+    assert all(d.source != "ai" for d in result.differences), (
+        "Адресная гипотеза не создаёт новое замечание"
+    )
 
 
 def test_child_visual_coverage_accumulates_and_retry_only_plans_remainder():
@@ -640,7 +642,8 @@ def test_missing_text_geometry_still_plans_actual_source_pages():
     result.differences[1].old_regions = []
     units = [u for u in unverified_plan(result, 3600) if "U1" in u.targets]
     assert {r.page for u in units for r in u.old_regions} == {1, 2, 3}
-    assert all(len(u.old_regions) == 1 and u.new_regions for u in units)
+    assert all(len(u.old_regions) == 1 for u in units)
+    assert sum(bool(u.new_regions) for u in units) == 1, "Не повторять другую сторону циклически"
     assert all(
         0 <= r.x0 < r.x1 <= 600 and 0 <= r.y0 < r.y1 <= 850 for u in units for r in u.old_regions
     )

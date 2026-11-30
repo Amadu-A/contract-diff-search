@@ -119,6 +119,24 @@ def _duplicate(existing: Difference, new: Difference) -> bool:
             and normalize(existing.new_text).text == normalize(new.new_text).text
         ):
             return False
+    if existing.category == new.category and new.category.startswith("graphic_"):
+        sides = [
+            side
+            for side in ("old", "new")
+            if getattr(existing, side + "_regions") or getattr(new, side + "_regions")
+        ]
+        if sides and all(
+            any(
+                a.page == b.page
+                and max(0, min(a.x1, b.x1) - max(a.x0, b.x0))
+                * max(0, min(a.y1, b.y1) - max(a.y0, b.y0))
+                >= 0.75 * max((a.x1 - a.x0) * (a.y1 - a.y0), (b.x1 - b.x0) * (b.y1 - b.y0))
+                for a in getattr(existing, side + "_regions")
+                for b in getattr(new, side + "_regions")
+            )
+            for side in sides
+        ):
+            return True
     same = existing.old_element == new.old_element and existing.new_element == new.new_element
     texts = all(
         not a and not b or bool(a and b and (a in b or b in a))
@@ -218,6 +236,7 @@ def _resolve(result, unit, observation, a, b, same, visual):
             d.active
             and d.status == "confirmed"
             and d.source == "deterministic"
+            and not (unit.printed_only and d.category.startswith("graphic_"))
             and any(
                 _overlap(r, area)
                 for side, located in (("old", a), ("new", b))
@@ -289,6 +308,9 @@ def merge_reply(result: ComparisonResult, unit: ReviewUnit, reply) -> None:
         _record_contradiction(result, unit)
     _resolve_refined_same(result, unit, reply)
     for observation in [*reply.findings, *reply.evidence]:
+        if unit.printed_only and observation.category.startswith("graphic_"):
+            # Печатное поле не разрешается обнаружением соседней подписи: это отдельный объект.
+            continue
         if observation.category == "formatting_changed":
             continue
         # Это фильтрация замечания, а не доказательство соответствия или разрешение другой области.
@@ -375,6 +397,8 @@ def merge_reply(result: ComparisonResult, unit: ReviewUnit, reply) -> None:
             and observation.new_ref in reply.visual_refs
             and (
                 observation.category.startswith("graphic_")
+                or same
+                and observation.covers_region
                 or all(
                     not value or normalize(value).text in normalize(quote).text
                     for value, quote in (
@@ -431,6 +455,7 @@ def merge_reply(result: ComparisonResult, unit: ReviewUnit, reply) -> None:
                     d.active
                     and d.source == "deterministic"
                     and d.status == "confirmed"
+                    and not (unit.printed_only and d.category.startswith("graphic_"))
                     and any(
                         _overlap(r, area)
                         for side, located in (("old", a), ("new", b))
@@ -554,7 +579,9 @@ def merge_reply(result: ComparisonResult, unit: ReviewUnit, reply) -> None:
                         candidate.new_range,
                     )
                     difference.unverified_reason = ""
-        elif not any(d.id == candidate.id for d in result.differences):
+        elif (confirmed or not unit.targets) and not any(
+            d.id == candidate.id for d in result.differences
+        ):
             result.differences.append(candidate)
         if confirmed:
             unit.verified_by = candidate.verified_by
@@ -649,6 +676,16 @@ def _record_contradiction(result, unit):
                 for r in getattr(difference, side + "_regions")
             )
         if not intersects or difference.category in {"unverified_region", "ambiguous_match"}:
+            continue
+        if unit.targets:
+            for warning in result.differences:
+                if (warning.uncertainty_id or warning.id) in unit.targets and is_unverified(
+                    warning
+                ):
+                    warning.unverified_reason = "conflicting_evidence"
+                    warning.reason = (
+                        "Визуальный ответ ИИ противоречит подтверждённому факту; требуется проверка"
+                    )
             continue
         identifier = "AI-C-" + difference.id
         if any(d.id == identifier for d in result.differences):

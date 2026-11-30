@@ -93,7 +93,10 @@ class SharedVlmVerifier:
                         _, expired = cache.popitem()
                         expired.close()
                     cache[region.page] = render_page(
-                        Path(version.pdf), region.page, 3.0, self.settings.max_page_pixels
+                        Path(version.pdf),
+                        region.page,
+                        4.5 if unit.kind == "handwritten_content" else 3.0,
+                        self.settings.max_page_pixels,
                     )
                 image = cache[region.page]
                 x0, y0 = max(0, region.x0 - 3), max(0, region.y0 - 3)
@@ -111,7 +114,12 @@ class SharedVlmVerifier:
                     pixel_box[0] * page.width / image.width,
                     pixel_box[1] * page.height / image.height,
                 )
-                if unit.mode == "unverified" and self.ocr is not None:
+                if (
+                    unit.mode == "unverified"
+                    and unit.kind != "handwritten_content"
+                    and self.ocr is not None
+                    and (not unit.printed_only or unit.context_expanded)
+                ):
                     directory = (
                         Path(version.pdf).parent.parent / "ai-ocr" / unit.id / f"{side}-{index}"
                     )
@@ -211,6 +219,14 @@ class SharedVlmVerifier:
                 for side, version in (("old", old), ("new", new))
             },
         }
+        if unit.printed_only:
+            payload["scope"] = (
+                "Проверяется только печатный текст в обеих областях. Новые синие подписи и печати обрабатываются отдельно: не заменяй ими проверку текста. Если печатный текст совпадает, evidence=unchanged с полным прочитанным текстом и covers_region=true, если проверена вся пара."
+            )
+        if unit.kind == "handwritten_content":
+            payload["instruction"] = (
+                "Прочитай именно рукописные строки, не печатную расшифровку подписи и не круговой текст печати. Передай полный текст и всю дату. Для text_added new_quote должен дословно содержать весь new_value. Не додумывай нечёткие буквы и цифры."
+            )
         images, observations, visual_refs = [], {}, []
         for side, version in (("old", old), ("new", new)):
             visual, extra = self._visuals(unit, version, side, budget)
@@ -319,6 +335,23 @@ class SharedVlmVerifier:
                 finding for finding in parsed.findings if finding.category != "unchanged"
             ]
             parsed.evidence.extend(unchanged)
+            if unit.kind == "handwritten_content" and any(
+                f.new_value and f.new_value not in f.new_quote for f in parsed.findings
+            ):
+                raise VerificationError("invalid_semantic_response", retryable=True)
+            if (
+                unit.printed_only
+                and parsed.outcome == "same"
+                and not any(
+                    finding.category == "unchanged"
+                    and finding.old_value.strip()
+                    and finding.new_value.strip()
+                    and finding.mapping_confirmed
+                    for finding in parsed.evidence
+                )
+            ):
+                # Пустая декларация совпадения не является перечитыванием текста.
+                parsed.complete = False
             if parsed.outcome == "different" and not parsed.findings:
                 raise VerificationError("invalid_semantic_response", retryable=True)
             if parsed.outcome == "same" and parsed.findings:

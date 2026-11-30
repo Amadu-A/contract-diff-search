@@ -17,7 +17,7 @@ from app.domain.algorithms import (
     rolling_hash,
     smith_waterman,
 )
-from app.domain.models import DocumentElement, ElementMatch
+from app.domain.models import DocumentElement, ElementMatch, PageAlignment, VisualRegion
 from app.domain.text import (
     NUMBER,
     EquivalenceGroups,
@@ -56,17 +56,73 @@ def _field(text: str) -> str:
     return ""
 
 
+def project_region(
+    region: VisualRegion, alignments: list[PageAlignment], reverse: bool = False
+) -> VisualRegion | None:
+    """Отображает реальную область между страницами, не изменяя исходные координаты."""
+    for alignment in alignments:
+        if region.page != (alignment.new_page if reverse else alignment.old_page):
+            continue
+        a, b, c, d, e, f = alignment.matrix
+        if reverse:
+            determinant = a * e - b * d
+            if abs(determinant) < 1e-8:
+                return None
+            a, b, c, d, e, f = (
+                e / determinant,
+                -b / determinant,
+                (b * f - e * c) / determinant,
+                -d / determinant,
+                a / determinant,
+                (d * c - a * f) / determinant,
+            )
+        points = [
+            (a * x + b * y + c, d * x + e * y + f)
+            for x, y in (
+                (region.x0, region.y0),
+                (region.x1, region.y0),
+                (region.x0, region.y1),
+                (region.x1, region.y1),
+            )
+        ]
+        return VisualRegion(
+            alignment.old_page if reverse else alignment.new_page,
+            min(x for x, y in points),
+            min(y for x, y in points),
+            max(x for x, y in points),
+            max(y for x, y in points),
+        )
+    return None
+
+
 def match_elements(
     old: list[DocumentElement],
     new: list[DocumentElement],
     exclusions: EquivalenceGroups = (),
     ocr_exclusions: EquivalenceGroups = (),
+    visual_matches: list[ElementMatch] = (),
 ) -> tuple[list[ElementMatch], set[str], set[str]]:
     """Сопоставляет структуру, перемещения и дробление; возвращает спорные идентификаторы."""
     a = [comparison_content(e.text, exclusions) for e in old]
     b = [comparison_content(e.text, exclusions) for e in new]
     used_a, used_b, matches = set(), set(), []
     ambiguous_a, ambiguous_b = set(), set()
+    old_indices, new_indices = (
+        {e.id: i for i, e in enumerate(old)},
+        {e.id: i for i, e in enumerate(new)},
+    )
+    for match in visual_matches:
+        if match.method not in {"image_registration", "image_registration_same"}:
+            continue
+        if any(i not in old_indices for i in match.old) or any(
+            j not in new_indices for j in match.new
+        ):
+            continue
+        left, right = {old_indices[i] for i in match.old}, {new_indices[j] for j in match.new}
+        if not (left & used_a or right & used_b):
+            matches.append(match)
+            used_a.update(left)
+            used_b.update(right)
 
     def add(i: int, j: int, method: str, score: float = 1.0) -> None:
         """Фиксирует однозначную пару без повторного использования узла."""

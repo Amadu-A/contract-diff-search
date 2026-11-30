@@ -13,10 +13,18 @@ def is_unverified(item: Difference | dict) -> bool:
     )
 
 
+def is_important(item: Difference | dict) -> bool:
+    """Сохраняет содержательную рукописную оговорку видимой без подтверждения её текста."""
+    values = item if isinstance(item, dict) else vars(item)
+    return values.get("active", True) and "handwritten_content" in values.get("subcategories", [])
+
+
 def visible(item: Difference | dict, show_unverified: bool = True) -> bool:
     """Скрытие не меняет статус, статистику или исходное содержание документа."""
     values = item if isinstance(item, dict) else vars(item)
-    return values.get("active", True) and (show_unverified or not is_unverified(item))
+    return values.get("active", True) and (
+        show_unverified or is_important(item) or not is_unverified(item)
+    )
 
 
 def uncertainty_ids(differences: list[Difference]) -> set[str]:

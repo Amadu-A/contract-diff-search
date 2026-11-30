@@ -29,8 +29,13 @@ from app.domain.models import (
     Word,
 )
 from app.domain.text import SECTION, canonicalize, normalize, ocr_equivalent, tokens
-from app.domain.visibility import is_unverified
-from app.infrastructure.graphics import extract_blue_graphics, extract_unknown_graphics, fingerprint
+from app.domain.visibility import is_unverified, uncertainty_ids
+from app.infrastructure.graphics import (
+    extract_blue_graphics,
+    extract_unknown_graphics,
+    fingerprint,
+    printed_image,
+)
 from app.infrastructure.ocr import TesseractOCR
 from app.infrastructure.word import LibreOffice, prepare_docx, read_docx
 from app.observability import timed
@@ -286,6 +291,63 @@ def _pdf_style(characters: list[dict]) -> tuple[tuple[str, str], ...]:
     )
 
 
+def _ocr_layout(words: list[dict], width: float, height: float) -> list[dict]:
+    """Восстанавливает физический порядок строк и колонки реквизитов независимо от блоков OCR."""
+    lines = []
+    for word in sorted(words, key=lambda w: ((w["box"][1] + w["box"][3]) / 2, w["box"][0])):
+        center = (word["box"][1] + word["box"][3]) / 2
+        baseline = (
+            sum((w["box"][1] + w["box"][3]) / 2 for w in lines[-1]) / len(lines[-1]) if lines else 0
+        )
+        if not lines or abs(center - baseline) > max(3, (word["box"][3] - word["box"][1]) * 0.45):
+            lines.append([])
+        lines[-1].append(word)
+    split, top, parties = None, height, {}
+    for line in lines:
+        headings = [
+            w
+            for w in line
+            if re.fullmatch(r"(?:ПОСТАВЩИК|ПОКУПАТЕЛЬ|ЗАКАЗЧИК|ПОДРЯДЧИК)[:：]?", w["text"], re.I)
+        ]
+        headings.sort(key=lambda w: w["box"][0])
+        if (
+            len(headings) == 2
+            and headings[1]["box"][0] - headings[0]["box"][0] > width * 0.25
+            and (len(line) == 2 or all(w["text"].endswith((":", "：")) for w in headings))
+        ):
+            split = headings[1]["box"][0] - 8
+            top = min(w["box"][1] for w in headings)
+            parties = {i: w["text"].rstrip(":：").casefold() for i, w in enumerate(headings)}
+            break
+    result = []
+    for number, line in enumerate(lines):
+        line.sort(key=lambda w: w["box"][0])
+        text = " ".join(w["text"] for w in line)
+        furniture = (
+            line[0]["box"][1] < height * 0.065
+            and bool(re.search(r"Договор\s+№|Стр[.]?\s*\d", text, re.I))
+        ) or (
+            line[0]["box"][1] > height * 0.88
+            and bool(re.search(r"ВИЗА|Страница|Стр[.]?\s*\d", text, re.I))
+        )
+        for word in line:
+            column = int(
+                split is not None
+                and word["box"][1] >= top
+                and word["box"][0] >= split
+                and not furniture
+            )
+            word["line"] = (column, number)
+            word["column"] = str(column)
+            word["party"] = (
+                parties.get(column, "") if word["box"][1] >= top and not furniture else ""
+            )
+            word["furniture"] = furniture
+            word["layout_printed"] = True
+            result.append(word)
+    return sorted(result, key=lambda w: (w["line"][0], w["line"][1], w["box"][0]))
+
+
 def _elements_from_pages(pages_words: list[tuple[Page, list[dict]]]) -> list[DocumentElement]:
     """Сегментирует по пунктам и абзацам, сохраняя продолжения между страницами."""
     elements, section, current, previous_paragraph = [], "", None, None
@@ -305,7 +367,8 @@ def _elements_from_pages(pages_words: list[tuple[Page, list[dict]]]) -> list[Doc
                 and line_words[0]["box"][1] > page.height * 0.92
             ):
                 continue
-            found = SECTION.match(text)
+            found = SECTION.match(text) or re.match(r"^(\d+(?:\.\d+)+)\.(?=[А-ЯЁA-Z])", text)
+            furniture = line_words[0].get("furniture", False)
             paragraph = (page.number, line_words[0]["paragraph"])
             continuation = bool(
                 first_line
@@ -323,18 +386,28 @@ def _elements_from_pages(pages_words: list[tuple[Page, list[dict]]]) -> list[Doc
                 current is None
                 or found
                 or field_label
-                or (paragraph != previous_paragraph and not continuation)
+                or furniture
+                or current.attributes.get("party", "") != line_words[0].get("party", "")
+                or (
+                    paragraph != previous_paragraph
+                    and not continuation
+                    and (not section or not line_words[0].get("layout_printed"))
+                )
             ):
                 if found:
                     section = found.group(1)
                 current = DocumentElement(
                     f"E{len(elements):06d}",
-                    "paragraph",
+                    "furniture" if furniture else "paragraph",
                     "",
-                    section,
+                    "" if furniture else section,
                     f"PDF:{page.number}:{len(elements)}",
                 )
-                current.attributes["column"] = str(int(line_words[0]["box"][0] > page.width / 2))
+                current.attributes["column"] = line_words[0].get(
+                    "column", str(int(line_words[0]["box"][0] > page.width / 2))
+                )
+                if line_words[0].get("party"):
+                    current.attributes["party"] = line_words[0]["party"]
                 elements.append(current)
             for item in line_words:
                 if current.text:
@@ -361,6 +434,9 @@ def _elements_from_pages(pages_words: list[tuple[Page, list[dict]]]) -> list[Doc
             # Уверенность блока не маскирует низкую уверенность отдельного слова.
             current.confidence = sum(w.confidence for w in current.words) / len(current.words)
             first_line, previous_paragraph = False, paragraph
+            if furniture:
+                current = None
+                first_line = True
     return elements
 
 
@@ -463,11 +539,7 @@ class PdfDocumentExtractor:
                     for match in result.matches
                 ):
                     continue
-                if (
-                    max(len(difference.old_text), len(difference.new_text)) > 3
-                    and difference.old_range[1] - difference.old_range[0] > 2
-                    and difference.new_range[1] - difference.new_range[0] > 2
-                ):
+                if max(len(difference.old_text), len(difference.new_text)) > 64:
                     continue
                 readings = []
                 for side in ("old", "new"):
@@ -495,7 +567,7 @@ class PdfDocumentExtractor:
                     except (DocumentError, OSError, ValueError):
                         readings.append((None, 0, "ocr_uncertain"))
                 error = next((r[2] for r in readings if r[0] is None), "ocr_uncertain")
-                resolve_ocr(
+                outcome = resolve_ocr(
                     result,
                     difference,
                     readings[0][0],
@@ -503,9 +575,23 @@ class PdfDocumentExtractor:
                     confidence=min(r[1] for r in readings),
                     error=error,
                 )
+                if outcome == "confirmed_difference" and result.new.page_alignments:
+                    # Два чтения одного размытого скана могут повторить одну ошибку.
+                    # Различающееся чтение остаётся предметом локальной визуальной проверки.
+                    difference.status = "unverified"
+                    difference.verified_by = ""
+                    difference.unverified_reason = "ocr_uncertain"
+                    difference.reason = "Повторный OCR различается; требуется визуальная проверка соответствующих областей"
+                    for side in ("old", "new"):
+                        identifier = getattr(difference, side + "_element")
+                        if identifier:
+                            getattr(result.coverage, side)[identifier] = "unverified"
         finally:
             for image in cache.values():
                 image.close()
+            result.coverage.resolved_algorithms = max(
+                0, result.coverage.original_unverified - len(uncertainty_ids(result.differences))
+            )
 
     def _fragment_reading(
         self, document, element, span, value, result, identifier, cache, checkpoint
@@ -578,9 +664,9 @@ class PdfDocumentExtractor:
             if len(re.findall(r"[А-Яа-яЁё]", element.text)) > len(element.text) * 0.15
             else self.settings.ocr_language
         )
-        with image.crop((left, top, right, bottom)) as crop:
+        with image.crop((left, top, right, bottom)) as crop, printed_image(crop) as clean:
             passes = self.ocr.recheck(
-                crop, Path(document.pdf).parent / "ocr-recheck" / identifier, checkpoint, language
+                clean, Path(document.pdf).parent / "ocr-recheck" / identifier, checkpoint, language
             )
         values, qualities = [], []
         for rows in passes:
@@ -696,9 +782,13 @@ class PdfDocumentExtractor:
                         if insufficient_layer:
                             mode = "mixed"
                         try:
-                            recognized = self.ocr.recognize(
-                                image, output / f"ocr-{index}", checkpoint
-                            )
+                            clean = printed_image(image)
+                            try:
+                                recognized = self.ocr.recognize(
+                                    clean, output / f"ocr-{index}", checkpoint
+                                )
+                            finally:
+                                clean.close()
                             for word in recognized:
                                 x0, y0, x1, y1 = word["box"]
                                 word["box"] = (
@@ -718,7 +808,7 @@ class PdfDocumentExtractor:
                                         page_warnings.append(
                                             "Встроенный текстовый слой неполон или расходится с OCR"
                                         )
-                                words = recognized
+                                words = _ocr_layout(recognized, width, height)
                                 mode = "visual_ocr" if visual_only else mode
                             elif not words:
                                 page_warnings.append("OCR не распознал содержимое страницы")

@@ -7,7 +7,7 @@ from dataclasses import replace
 from itertools import zip_longest
 
 from app.domain.algorithms import damerau_levenshtein, myers
-from app.domain.matching import match_elements
+from app.domain.matching import match_elements, project_region
 from app.domain.models import (
     ComparisonResult,
     CoverageReport,
@@ -134,9 +134,14 @@ def _text_differences(
             deleted.clear()
             inserted.clear()
             return
-        uncertain = any(_low_confidence(e, exclusions) for e in (old, new)) or any(
-            (w.confidence < 0.65 or not w.verified) and not exclusion_value(w.text, exclusions)
-            for w in changed_words
+        uncertain = (
+            ocr_involved
+            and (not before or not after)
+            or any(_low_confidence(e, exclusions) for e in (old, new))
+            or any(
+                (w.confidence < 0.65 or not w.verified) and not exclusion_value(w.text, exclusions)
+                for w in changed_words
+            )
         )
         if ocr_involved and before and after:
             punctuation = not any(char.isalnum() for char in before + after)
@@ -266,11 +271,15 @@ def compare(
     )
     active_ocr_groups = ocr_exclusions if ocr_involved else ()
     matches, ambiguous_a, ambiguous_b = match_elements(
-        old.elements, new.elements, exclusions, active_ocr_groups
+        old.elements, new.elements, exclusions, active_ocr_groups, new.visual_matches
     )
     oa, nb = {e.id: e for e in old.elements}, {e.id: e for e in new.elements}
     coverage_a, coverage_b, differences = {}, {}, []
     for match in matches:
+        if match.method == "image_registration_same":
+            coverage_a.update({i: "unchanged" for i in match.old})
+            coverage_b.update({i: "unchanged" for i in match.new})
+            continue
         if match.method == "comparison_exclusion":
             coverage_a[match.old[0]] = coverage_b[match.new[0]] = "unchanged"
             continue
@@ -407,6 +416,16 @@ def compare(
                     after.id,
                 )
             )
+        if match.method == "image_registration":
+            for change in changes:
+                if change.category in {
+                    "text_modified",
+                    "number_modified",
+                    "text_added",
+                    "text_deleted",
+                    "table_modified",
+                }:
+                    change.status, change.unverified_reason = "unverified", "ocr_uncertain"
         state = "changed" if changes else "unchanged"
         matched_elements = [oa[i] for i in match.old] + [nb[i] for i in match.new]
         if any(_low_confidence(e, exclusions) for e in matched_elements) or any(
@@ -445,7 +464,14 @@ def compare(
                 category, state = "unverified_region", "unverified"
             elif element.id in ambiguous:
                 category, state = "ambiguous_match", "ambiguous"
-            elif element.confidence < 0.65 or _relevant_warning(element, side, old, new, matches):
+            elif (
+                element.confidence < 0.65
+                or any(
+                    p.mode in {"scanned", "mixed", "visual_ocr"}
+                    for p in (old.pages if side == "old" else new.pages)
+                )
+                or _relevant_warning(element, side, old, new, matches)
+            ):
                 category, state = "unverified_region", "unverified"
             else:
                 category, state = ("text_deleted" if side == "old" else "text_added"), "changed"
@@ -538,6 +564,79 @@ def compare(
                 if affected
                 else "unchanged"
             )
+    # Локальное равенство штрихов снимает только полностью покрытый фрагмент OCR.
+    proofs = {"old": {}, "new": {}}
+    for match in new.visual_matches:
+        if match.method != "image_word_same":
+            continue
+        for side in ("old", "new"):
+            for identifier in getattr(match, side):
+                proofs[side].setdefault(identifier, []).append(match)
+
+    def image_covers(area, proof, fraction=0.98):
+        """Проверяет локальное покрытие в исходных координатах той же страницы."""
+        return area.page == proof.page and max(
+            0, min(area.x1, proof.x1) - max(area.x0, proof.x0)
+        ) * max(0, min(area.y1, proof.y1) - max(area.y0, proof.y0)) >= fraction * (
+            area.x1 - area.x0
+        ) * (area.y1 - area.y0)
+
+    for difference in differences:
+        if (
+            difference.category
+            not in {
+                "text_modified",
+                "number_modified",
+                "text_added",
+                "text_deleted",
+                "unverified_region",
+            }
+            or "handwritten_content" in difference.subcategories
+            or difference.unverified_reason == "unsupported_property"
+        ):
+            continue
+        if not (difference.old_regions or difference.new_regions):
+            continue
+        if re.findall(r"\d+", difference.old_text) != re.findall(r"\d+", difference.new_text):
+            # Графический допуск не разрешает разное числовое чтение даже при низкой уверенности OCR.
+            continue
+        covered = all(
+            any(
+                (
+                    getattr(difference, other + "_element") is None
+                    or getattr(difference, other + "_element") in getattr(match, other)
+                )
+                and any(image_covers(area, proof) for proof in getattr(match, side + "_regions"))
+                and (
+                    not getattr(difference, other + "_regions")
+                    or any(
+                        image_covers(opposite, proof, 0.5)
+                        for opposite in getattr(difference, other + "_regions")
+                        for proof in getattr(match, other + "_regions")
+                    )
+                )
+                for match in proofs[side].get(getattr(difference, side + "_element"), [])
+            )
+            for side, other in (("old", "new"), ("new", "old"))
+            for area in getattr(difference, side + "_regions")
+        )
+        if covered:
+            difference.active = False
+            difference.reason = "Совпадение подтверждено локальным сравнением исходных изображений"
+    for side, coverage in (("old", coverage_a), ("new", coverage_b)):
+        for identifier in coverage:
+            related = [
+                d for d in differences if d.active and getattr(d, side + "_element") == identifier
+            ]
+            if not related and any(
+                not d.active
+                and d.reason == "Совпадение подтверждено локальным сравнением исходных изображений"
+                and getattr(d, side + "_element") == identifier
+                for d in differences
+            ):
+                coverage[identifier] = "unchanged"
+            elif any(is_unverified(d) for d in related):
+                coverage[identifier] = "unverified"
     for i, difference in enumerate(differences, 1):
         difference.id = f"D{i:05d}"
     missing = sum(
@@ -778,18 +877,50 @@ def _graphics(
     """Сопоставляет локальные объекты; схожий pHash не доказывает идентичность."""
     result, used = [], set()
     for a in old.graphics:
-        exact = [j for j, b in enumerate(new.graphics) if j not in used and a.digest == b.digest]
+        mapped = next(
+            (
+                m
+                for m in new.visual_matches
+                if m.old == [a.id] and m.method.startswith("image_graphic")
+            ),
+            None,
+        )
+        mapped_index = None
+        if mapped:
+            mapped_index = next(
+                (j for j, b in enumerate(new.graphics) if [b.id] == mapped.new and j not in used),
+                None,
+            )
+        if mapped_index is not None and mapped.method == "image_graphic_same":
+            used.add(mapped_index)
+            continue
+        aligned = project_region(a.region, new.page_alignments)
+        allowed = {
+            j
+            for j, b in enumerate(new.graphics)
+            if aligned is None
+            or b.region.page == aligned.page
+            and min(aligned.x1, b.region.x1) > max(aligned.x0, b.region.x0)
+            and min(aligned.y1, b.region.y1) > max(aligned.y0, b.region.y0)
+        }
+        exact = [
+            j
+            for j, b in enumerate(new.graphics)
+            if j in allowed and j not in used and a.digest == b.digest
+        ]
         close = [
             j
             for j, b in enumerate(new.graphics)
-            if j not in used
+            if j in allowed
+            and j not in used
             and (a.confidence >= 0.65) == (b.confidence >= 0.65)
             and (int(a.perceptual_hash, 16) ^ int(b.perceptual_hash, 16)).bit_count() <= 12
             and visual_scores.get((a.id, b.id), 1) >= 0.2
         ]
-        found = exact if len(exact) == 1 else close
+        found = [mapped_index] if mapped_index is not None else exact if len(exact) == 1 else close
         if len(found) == 1:
             j, b = found[0], new.graphics[found[0]]
+            important = "handwritten_content" in {a.kind, b.kind}
             used.add(j)
             if a.digest != b.digest:
                 category = "graphic_modified"
@@ -804,14 +935,20 @@ def _graphics(
                 Difference(
                     "",
                     category,
-                    "Изменён графический объект",
+                    "Рукописная отметка — важно проверить"
+                    if important
+                    else "Изменён графический объект",
                     a.description,
                     b.description,
                     old_regions=[a.region],
                     new_regions=[b.region],
                     old_element=a.id,
                     new_element=b.id,
-                    status="unverified" if min(a.confidence, b.confidence) < 0.65 else "confirmed",
+                    status="unverified"
+                    if important or aligned is not None or min(a.confidence, b.confidence) < 0.65
+                    else "confirmed",
+                    subcategories=["handwritten_content"] if important else [],
+                    unverified_reason="unreadable_image" if important else "",
                     reason=f"Локальный SSIM: {visual_scores[(a.id, b.id)]:.4f}; сходство не доказывает идентичность"
                     if (a.id, b.id) in visual_scores
                     else "",
@@ -822,8 +959,13 @@ def _graphics(
                 Difference(
                     "",
                     "ambiguous_match",
-                    "Неоднозначная графика",
+                    "Рукописная отметка — важно проверить"
+                    if a.kind == "handwritten_content"
+                    else "Неоднозначная графика",
                     a.description,
+                    subcategories=["handwritten_content"]
+                    if a.kind == "handwritten_content"
+                    else [],
                     old_regions=[a.region],
                     status="unverified",
                     old_element=a.id,
@@ -833,25 +975,49 @@ def _graphics(
             result.append(
                 Difference(
                     "",
-                    "unverified_region" if a.confidence < 0.65 else "graphic_deleted",
-                    "Удалён графический объект",
+                    "unverified_region"
+                    if a.kind == "handwritten_content" or a.confidence < 0.65
+                    else "graphic_deleted",
+                    "Рукописная отметка — важно проверить"
+                    if a.kind == "handwritten_content"
+                    else "Удалён графический объект",
                     a.description,
                     old_regions=[a.region],
                     old_element=a.id,
-                    status="unverified" if a.confidence < 0.65 else "confirmed",
+                    status="unverified"
+                    if a.kind == "handwritten_content" or aligned is not None or a.confidence < 0.65
+                    else "confirmed",
+                    subcategories=["handwritten_content"]
+                    if a.kind == "handwritten_content"
+                    else [],
+                    unverified_reason="unreadable_image" if a.kind == "handwritten_content" else "",
                 )
             )
     for j, b in enumerate(new.graphics):
         if j not in used:
+            important = b.kind == "handwritten_content"
+            verified = (
+                not important
+                and b.confidence >= 0.65
+                and (not new.page_alignments or b.registered_absence)
+            )
             result.append(
                 Difference(
                     "",
-                    "unverified_region" if b.confidence < 0.65 else "graphic_added",
-                    "Добавлены печать, подпись или графика",
+                    "graphic_added" if verified else "unverified_region",
+                    "Новая рукописная отметка — важно проверить"
+                    if important
+                    else "Добавлены печать, подпись или графика",
                     new_text=b.description,
                     new_regions=[b.region],
                     new_element=b.id,
-                    status="confirmed" if b.confidence >= 0.65 else "unverified",
+                    status="confirmed" if verified else "unverified",
+                    subcategories=["handwritten_content"] if important else [],
+                    unverified_reason="unreadable_image"
+                    if important
+                    else "mapping_not_found"
+                    if not verified
+                    else "",
                 )
             )
     return result

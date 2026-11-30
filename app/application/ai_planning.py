@@ -8,6 +8,7 @@ from collections import defaultdict
 from dataclasses import asdict
 from functools import partial
 
+from app.domain.matching import project_region
 from app.domain.models import (
     ComparisonResult,
     DocumentElement,
@@ -118,8 +119,8 @@ def _make_units(
                 kind,
                 [e.id for e in old],
                 [e.id for e in new],
-                a_groups[group % len(a_groups)],
-                b_groups[group % len(b_groups)],
+                a_groups[group] if group < len(a_groups) else [],
+                b_groups[group] if group < len(b_groups) else [],
                 old_parts[index] if index < len(old_parts) else "",
                 new_parts[index] if index < len(new_parts) else "",
                 list(targets),
@@ -260,6 +261,83 @@ def full_plan(
     return list({unit.id: unit for unit in units}.values())
 
 
+def _context_unit(result, area, side, kind, root, limit, padding=12):
+    """Выбирает реальную пару кропов по проверенному преобразованию, без циклической подстановки страниц."""
+    alignments = result.new.page_alignments
+    opposite = project_region(area, alignments, reverse=side == "new")
+    if opposite is None:
+        return None
+    regions = {side: area, "new" if side == "old" else "old": opposite}
+    values = {}
+    for name in ("old", "new"):
+        document = getattr(result, name)
+        region = regions[name]
+        page = document.pages[region.page - 1]
+        region = VisualRegion(
+            region.page,
+            max(0, region.x0 - padding),
+            max(0, region.y0 - padding),
+            min(page.width, region.x1 + padding),
+            min(page.height, region.y1 + padding),
+        )
+        if region.x0 >= region.x1 or region.y0 >= region.y1:
+            return None
+        selected = [
+            (
+                element,
+                [
+                    w
+                    for w in element.words
+                    if w.region.page == region.page
+                    and region.x0 <= (w.region.x0 + w.region.x1) / 2 <= region.x1
+                    and region.y0 <= (w.region.y0 + w.region.y1) / 2 <= region.y1
+                ],
+            )
+            for element in document.elements
+        ]
+        values[name + "_regions"] = [region]
+        values[name + "_elements"] = [e.id for e, words in selected if words]
+        values[name + "_text"] = "\n".join(
+            " ".join(w.text for w in words) for e, words in selected if words
+        )[:limit]
+    unit = ReviewUnit(
+        "",
+        "unverified",
+        kind,
+        targets=[root],
+        printed_only=kind not in {"graphic", "handwritten_content"},
+        **values,
+    )
+    unit.id = unit_id(unit)
+    return unit
+
+
+def expand_context(result, unit, limit):
+    """Один раз расширяет ту же доказанную пару, не подставляя соседний документ или страницу."""
+    if unit.context_expanded or not unit.targets:
+        return False
+    side = "new" if unit.new_regions else "old"
+    regions = getattr(unit, side + "_regions")
+    if len(regions) != 1:
+        return False
+    expanded = _context_unit(
+        result, regions[0], side, unit.kind, unit.targets[0], limit, padding=30
+    )
+    if expanded is None:
+        return False
+    for name in (
+        "old_regions",
+        "new_regions",
+        "old_elements",
+        "new_elements",
+        "old_text",
+        "new_text",
+    ):
+        setattr(unit, name, getattr(expanded, name))
+    unit.context_expanded = True
+    return True
+
+
 def unverified_plan(
     result: ComparisonResult, context_chars: int, region_limit: int = 6
 ) -> list[ReviewUnit]:
@@ -334,9 +412,30 @@ def unverified_plan(
         proof = result.ai_review.covered_regions.get(root, {})
         ar = _remaining(ar, proof.get("old", []))
         br = _remaining(br, proof.get("new", []))
-        units = _make_units(
-            "unverified", kind, a, b, context_chars, [root], ar, br, 1 if fallback else region_limit
-        )
+        important = any("handwritten_content" in d.subcategories for d in differences)
+        if important:
+            kind, priority = "handwritten_content", -1
+        units = []
+        if result.new.page_alignments:
+            side, areas = ("new", br) if br else ("old", ar)
+            # Текст перечитывается с контекстом всего соответствующего абзаца; графика остаётся локальной.
+            context = element_regions(b if side == "new" else a) if not graphic else []
+            for area in context or areas:
+                unit = _context_unit(result, area, side, kind, root, context_chars)
+                if unit is not None:
+                    units.append(unit)
+        if not units:
+            units = _make_units(
+                "unverified",
+                kind,
+                a,
+                b,
+                context_chars,
+                [root],
+                ar,
+                br,
+                1 if fallback else region_limit,
+            )
         ranked.append((priority, root, units))
     return [
         unit

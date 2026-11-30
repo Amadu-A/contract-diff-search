@@ -102,6 +102,8 @@ class GraphicElement:
     image: str
     description: str = "Графический элемент"
     confidence: float = 1.0
+    kind: str = "graphic"
+    registered_absence: bool = False
 
 
 @dataclass
@@ -117,6 +119,18 @@ class Page:
 
 
 @dataclass
+class PageAlignment:
+    """Проверенное отображение старой страницы в новую в исходных PDF-пунктах."""
+
+    old_page: int
+    new_page: int
+    matrix: tuple[float, float, float, float, float, float]
+    inliers: int
+    confidence: float
+    error: float
+
+
+@dataclass
 class DocumentVersion:
     """Исходная редакция, связанная с логической структурой и PDF-рендером."""
 
@@ -129,6 +143,8 @@ class DocumentVersion:
     warnings: list[str] = field(default_factory=list)
     signed: bool = False
     visual_only: bool = False
+    page_alignments: list[PageAlignment] = field(default_factory=list)
+    visual_matches: list["ElementMatch"] = field(default_factory=list)
 
 
 @dataclass
@@ -263,7 +279,9 @@ class ReviewUnit:
     attempts: int = 0
     error_kind: str = ""
     duration_ms: float = 0
-    prompt_version: str = "2"
+    prompt_version: str = "4"
+    context_expanded: bool = False
+    printed_only: bool = False
     segment: int = 0
     job_id: str = ""
     disabled_features: list[str] = field(default_factory=list)

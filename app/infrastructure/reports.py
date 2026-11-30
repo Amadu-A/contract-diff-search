@@ -405,6 +405,7 @@ def _render_review(report: dict) -> bytes:
         )
     )
     groups = (
+        ("important", "Важные непроверенные отметки"),
         ("content", "Содержание договора"),
         ("signatures", "Подписи и печати"),
         ("other", "Прочие изменения"),
@@ -412,7 +413,16 @@ def _render_review(report: dict) -> bytes:
     )
     number = 0
     for key, label in groups:
-        items = [item for item in report["differences"] if item["bucket"] == key]
+        items = [
+            item
+            for item in report["differences"]
+            if (
+                "important"
+                if item.get("important") and item["bucket"] == "unverified"
+                else item["bucket"]
+            )
+            == key
+        ]
         if not items:
             continue
         story.extend([CondPageBreak(90), p(f"{label} — {len(items)}", section)])
@@ -434,7 +444,7 @@ def _render_review(report: dict) -> bytes:
                 new = new.replace("Дата и время подписания:", "Подписано:")
             if item.get("display_note"):
                 old, new = item["display_note"], "См. изображения документов"
-            if key == "unverified":
+            if key in {"unverified", "important"}:
                 location += "\nНе подтверждено"
                 if item.get("reason"):
                     location += "\n" + item["reason"]
@@ -442,7 +452,7 @@ def _render_review(report: dict) -> bytes:
                 location += "\nПодтверждено ИИ"
             # Графика и структура могут иметь одинаковые текстовые описания,
             # но различаться физически; не выдаём описания за буквальный текст.
-            if item["category"].startswith("graphic_"):
+            if item["category"].startswith("graphic_") and item["title"] not in location:
                 location += "\n" + item["title"]
             rows.append([p(v) for v in (number, location, " / ".join(pages), old, new)])
         remainder = width - 36 - 85 - 65

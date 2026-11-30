@@ -252,7 +252,7 @@ export class Results {
     this.renderList();
     if (quiet || append) list.scrollTop = scrollTop;
     const preserved = (quiet || append) ? this.items.findIndex(item => rowKey(item) === selected) : -1;
-    const firstVisible = this.items.findIndex(item => this.expanded.has(item.bucket));
+    const firstVisible = this.items.findIndex(item => item.important || this.expanded.has(item.bucket));
     if (preserved >= 0) await this.select(preserved, false);
     else if (firstVisible >= 0) await this.select(firstVisible);
     else this.clearDetails(this.items.length ? 'Раскройте нужный раздел различий' : 'По выбранным фильтрам различий нет');
@@ -261,8 +261,9 @@ export class Results {
   renderList() {
     const list = node('[data-differences]');
     list.replaceChildren();
+    this.items.forEach((item, index) => { if (item.important) list.append(this.makeRow(item, index)); });
     for (const bucket of buckets) {
-      const count = this.filtered[bucket] || 0;
+      const count = (this.filtered[bucket] || 0) - this.items.filter(item => item.bucket === bucket && item.important).length;
       if (!count) continue;
       const group = document.createElement('li');
       group.className = 'review-group';
@@ -281,7 +282,7 @@ export class Results {
       if (!open) continue;
       let loaded = 0;
       this.items.forEach((item, index) => {
-        if (item.bucket !== bucket) return;
+        if (item.bucket !== bucket || item.important) return;
         loaded += 1;
         list.append(this.makeRow(item, index));
       });

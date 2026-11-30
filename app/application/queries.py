@@ -199,6 +199,7 @@ def page_regions(data: dict, side: str, page: int, show_unverified: bool = True)
                 "status": d["status"],
                 "source": d["source"],
                 "region": r,
+                "subcategories": d.get("subcategories", []),
             }
             for d in data["differences"]
             if visible(d, show_unverified)
@@ -292,6 +293,17 @@ def _nearby_word_page(element, partners, span, exclusions):
 def correspondence(data: dict, side: str, page: int, difference_id: str = "") -> dict:
     """Выбирает связанную страницу по голосам сопоставленных элементов; ничью не угадывает."""
     other = "new" if side == "old" else "old"
+    registered = {
+        item[other + "_page"]
+        for item in data.get("new", {}).get("page_alignments", [])
+        if item[side + "_page"] == page
+        and item.get("inliers", 0) >= 35
+        and item.get("confidence", 0) >= 0.45
+        and item.get("error", 100) <= 2
+        and 1 <= item[other + "_page"] <= len(data[other]["pages"])
+    }
+    if not difference_id and len(registered) == 1:
+        return {"page": registered.pop(), "method": "image_registration"}
     own = {e["id"]: e for e in data[side]["elements"]}
     partner = {e["id"]: e for e in data[other]["elements"]}
 

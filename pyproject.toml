@@ -16,6 +16,7 @@ dependencies = [
   "numpy>=2,<3", "scipy>=1.14,<2", "lxml>=5.3,<7", "celery>=5.4,<6",
   "httpx>=0.28,<1", "reportlab>=5,<6",
   "olefile>=0.47,<1",
+  "opencv-python-headless>=4.10,<5",
 ]
 
 [dependency-groups]

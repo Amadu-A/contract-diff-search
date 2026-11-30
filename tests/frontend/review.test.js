@@ -4,6 +4,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { apiDownload } from '../../app/web/static/js/api.js';
 import { Results } from '../../app/web/static/js/features/results.js';
+import { visibleDifference, isUnverified } from '../../app/web/static/js/state.js';
+
+test('важная рукописная оговорка видна при скрытом OCR-шуме и сохраняет статус', () => {
+  const warning = {active:true, status:'unverified', category:'unverified_region', subcategories:['handwritten_content']};
+  assert.equal(visibleDifference(warning, false), true);
+  assert.equal(isUnverified(warning), true);
+  assert.equal(visibleDifference({...warning, subcategories:[]}, false), false);
+  assert.equal(visibleDifference({...warning, active:false}, false), false);
+});
 
 test('PDF использует общие cookie и CSRF, сохраняя тело POST', async () => {
   let sent;

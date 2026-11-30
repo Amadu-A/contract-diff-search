@@ -34,7 +34,7 @@ export function isUnverified(item) {
 
 /** Применяет только визуальную настройку; подтверждённые изменения всегда остаются. */
 export function visibleDifference(item, showUnverified = true) {
-  return item.active !== false && (showUnverified || !isUnverified(item));
+  return item.active !== false && (showUnverified || item.subcategories?.includes('handwritten_content') || !isUnverified(item));
 }
 
 /** Начальный список содержит только содержательные изменения; общая статистика полная. */

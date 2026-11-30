@@ -14,6 +14,72 @@ from app.infrastructure.verifier import SharedVlmVerifier
 from tests.factories import pdf, version
 
 
+def test_registered_empty_same_requires_one_context_retry(settings, tmp_path):
+    """Пустое «совпадает» не закрывает OCR; расширяется та же пара и принимается полное доказательство."""
+    from dataclasses import replace
+
+    from app.application.ai_review import AILimits, AIReviewCoordinator
+    from app.domain.comparison import compare
+    from app.domain.models import AIModes, Difference, PageAlignment
+
+    source = pdf(tmp_path / "source.pdf", ["1. Печатное поле"])
+    old, new = version(["1. Печатное поле"], "pdf"), version(["1. Печатное поле"], "pdf")
+    for document in (old, new):
+        document.pdf = str(source)
+        document.elements[0].words = [
+            replace(w, verified=False) for w in document.elements[0].words
+        ]
+    new.page_alignments = [PageAlignment(1, 1, (1, 0, 0, 0, 1, 0), 100, 0.99, 0)]
+    result = compare(old, new)
+    result.differences = [
+        Difference(
+            "root",
+            "text_modified",
+            "Поле",
+            "пело",
+            "поле",
+            old_element=old.elements[0].id,
+            new_element=new.elements[0].id,
+            old_regions=[old.elements[0].words[-1].region],
+            new_regions=[new.elements[0].words[-1].region],
+            status="unverified",
+        )
+    ]
+    calls = []
+
+    def handler(request):
+        """Сначала имитирует пустое доказательство, затем точную транскрипцию той же области."""
+        calls.append(json.loads(request.content))
+        value = "1. Печатное поле" if len(calls) == 2 else ""
+        evidence = dict(
+            category="unchanged",
+            old_value=value,
+            new_value=value,
+            old_quote=value,
+            new_quote=value,
+            old_ref="o0",
+            new_ref="n0",
+            confidence=0.99,
+            mapping_confirmed=True,
+            mapping_reason="Тот же пункт и поле",
+            covers_region=True,
+        )
+        answer = dict(
+            outcome="same", readable=True, complete=True, findings=[], evidence=[evidence]
+        )
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
+
+    AIReviewCoordinator(
+        SharedVlmVerifier(settings, httpx.MockTransport(handler)), AILimits(retries=0)
+    ).verify(result, lambda _: None, modes=AIModes(unverified=True))
+    assert len(calls) == 2
+    (unit,) = result.ai_review.units
+    assert unit.context_expanded and unit.attempts == 2
+    assert unit.status == "completed"
+    assert not result.differences[0].active
+    assert result.ai_review.resolutions["root"] == "same"
+
+
 @pytest.mark.parametrize("ocr_fails", [False, True])
 def test_visual_request_bounds_images_and_preserves_real_ocr_coordinates(
     settings, tmp_path, caplog, ocr_fails

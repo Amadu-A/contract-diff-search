@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 
 from app.application.ai_evidence import merge_reply
-from app.application.ai_planning import full_plan, unit_id, unverified_plan
+from app.application.ai_planning import expand_context, full_plan, unit_id, unverified_plan
 from app.application.ports import GeometryRefiner, ModelReviewer
 from app.domain.models import AIModes, AIObservation, Cancelled, VerificationError
 from app.domain.text import normalize
@@ -74,6 +74,13 @@ class AIReviewCoordinator:
             unit.attempts += 1
             try:
                 reply = self.reviewer.review(unit, result.old, result.new, attempt)
+                if (
+                    (not reply.complete or not reply.readable)
+                    and time.monotonic() < deadline
+                    and expand_context(result, unit, self.limits.context_chars)
+                ):
+                    unit.attempts += 1
+                    reply = self.reviewer.review(unit, result.old, result.new, attempt)
                 return reply, None, (time.monotonic() - started) * 1000
             except Exception as exc:
                 error = exc if isinstance(exc, VerificationError) else VerificationError("internal")
