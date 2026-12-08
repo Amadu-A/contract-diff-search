@@ -47,19 +47,21 @@ class JobRepository(Protocol):
         """Возвращает техническую запись без проверки браузерного владельца."""
         ...
 
-    def claim(self, job_id: str, lease: str) -> bool:
+    def claim(self, job_id: str, lease: str, queue_wait: int, runtime: int) -> bool:
         """Атомарно переводит только queued-задание в processing."""
         ...
 
-    def update(self, job_id: str, **changes) -> None:
-        """Обновляет разрешённые поля технической записи."""
+    def update(self, job_id: str, *, expected: ComparisonJob | None = None, **changes) -> bool:
+        """Обновляет разрешённые поля, при необходимости проверяя наблюдавшееся состояние."""
         ...
 
     def finish(self, job_id: str, lease: str, status: str, expires: float, error: str = "") -> bool:
         """Завершает задание только при действующей аренде и отсутствии отмены."""
         ...
 
-    def due(self, now: float, stale_before: float) -> list[ComparisonJob]:
+    def due(
+        self, now: float, queued_before: float, processing_before: float
+    ) -> list[ComparisonJob]:
         """Возвращает просроченные либо зависшие задания для очистки."""
         ...
 

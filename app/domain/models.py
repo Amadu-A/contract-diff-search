@@ -8,6 +8,8 @@
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+PROCESSING_GRACE_SECONDS = 15
+
 
 class JobStatus(StrEnum):
     """Состояния задания с отдельным завершением при неполном покрытии."""

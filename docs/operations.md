@@ -222,3 +222,27 @@ docker compose --env-file .env.example --env-file .env exec -T worker python -m 
 Успешные операции ИИ повторно не отправляются. При отмене очередь ещё не
 запущенных запросов снимается; активные запросы ограничены HTTP-таймаутом.
 Старый экспорт во время изменения результата не выдаётся как актуальный.
+
+## Параллельная обработка
+
+`bash scripts/up.sh` запускает четыре реплики `worker` по `services.worker.scale`
+из `compose.yaml`. При `WORKER_CONCURRENCY=1` и `VLM_CONCURRENCY=1` каждая
+реплика обрабатывает одну пару документов и отправляет один запрос в VLM за раз.
+Четыре реплики используют суммарный лимит 8 CPU и 12 ГиБ памяти. У них общий том
+заданий с SQLite и отдельный временный `/tmp` в каждом контейнере.
+
+Чтобы увеличить число запущенных реплик до четырёх с текущим образом и сохранить
+выполняющиеся задания, примените конфигурацию с `scale: 4` через Compose:
+
+```bash
+docker compose --env-file .env.example --env-file .env up -d --no-deps --no-build --no-recreate worker
+docker compose --env-file .env.example --env-file .env ps worker
+docker exec shared-rabbitmq-1 rabbitmqctl list_queues -p contract-diff name consumers messages_ready messages_unacknowledged
+docker stats --no-stream $(docker compose --env-file .env.example --env-file .env ps -q worker)
+```
+
+`consumers` показывает число подключённых обработчиков. `messages_ready` — задания,
+которые ждут доставки, а `messages_unacknowledged` — уже доставленные задания,
+по которым ожидается подтверждение. Дождитесь завершения активных заданий перед
+обычным развёртыванием нового образа, поскольку Compose пересоздаёт изменившиеся
+контейнеры.

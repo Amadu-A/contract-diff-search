@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     max_jobs: int = Field(20, ge=1, le=100)
     max_session_jobs: int = Field(2, ge=1, le=10)
     retention_seconds: int = Field(3600, ge=60, le=86400)
+    queue_wait_seconds: int = Field(3600, ge=30, le=86400)
     job_timeout_seconds: int = Field(3600, ge=30, le=14400)
     process_timeout_seconds: int = Field(180, ge=5, le=600)
     cleanup_interval_seconds: int = Field(15, ge=1, le=60)

@@ -60,7 +60,7 @@ def build_service(settings: Settings) -> ComparisonService:
     return ComparisonService(
         repository,
         storage,
-        CeleryPublisher(make_celery(settings)),
+        CeleryPublisher(make_celery(settings), settings.queue_wait_seconds),
         PdfDocumentExtractor(settings, ocr, office),
         DocumentExporter(office),
         AIReviewCoordinator(
@@ -83,6 +83,7 @@ def build_service(settings: Settings) -> ComparisonService:
             settings.job_timeout_seconds,
             exclusions,
             load_exclusions(settings, "ocr"),
+            queue_wait=settings.queue_wait_seconds,
         ),
         ImageComparer(),
     )

@@ -272,9 +272,9 @@ document.querySelector('[data-notifications]').addEventListener('click', () => {
   document.querySelector('[data-notification-dot]').hidden = true;
 });
 setInterval(() => {
-  if (!expires || !currentJob) return;
+  if (!expires || !currentJob || busy) return;
   const seconds = Math.max(0, Math.ceil(expires - Date.now() / 1000));
-  if (!busy) document.querySelector('[data-retention]').textContent = `◷ Файлы будут удалены через ${Math.ceil(seconds / 60)} мин.`;
+  document.querySelector('[data-retention]').textContent = `◷ Файлы будут удалены через ${Math.ceil(seconds / 60)} мин.`;
   if (!seconds) {
     ++generation;
     clearTimeout(pollTimer);

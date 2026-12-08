@@ -24,6 +24,38 @@ VHOST = "contract-diff"
 CONTAINER = "shared-rabbitmq-1"
 
 
+def test_compose_defaults_to_four_single_job_workers(tmp_path):
+    """Проверяет итоговую конфигурацию Compose без демона и пользовательского .env."""
+    docker = shutil.which("docker")
+    if docker is None:
+        pytest.skip("Для проверки конфигурации требуется Docker Compose CLI")
+    for filename in ("compose.yaml", ".env.example"):
+        shutil.copyfile(ROOT / filename, tmp_path / filename)
+    completed = subprocess.run(
+        [
+            docker,
+            "compose",
+            "-f",
+            "compose.yaml",
+            "--env-file",
+            ".env.example",
+            "config",
+            "--format",
+            "json",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=15,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    worker = json.loads(completed.stdout)["services"]["worker"]
+    assert worker["scale"] == 4
+    assert worker["environment"]["WORKER_CONCURRENCY"] == "1"
+    assert worker["environment"]["VLM_CONCURRENCY"] == "1"
+
+
 def mock_docker_main() -> int:
     """Эмулирует только ожидаемые Docker/CLI-команды, сохраняя безопасный журнал."""
     state_path = Path(os.environ["CONTRACT_DIFF_MOCK_STATE"])

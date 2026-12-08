@@ -4,7 +4,7 @@
 from celery import Celery
 from kombu import Queue
 
-from app.domain.models import DocumentError
+from app.domain.models import PROCESSING_GRACE_SECONDS, DocumentError
 from app.settings import Settings
 
 
@@ -26,7 +26,7 @@ def make_celery(settings: Settings) -> Celery:
         broker_connection_timeout=5,
         task_publish_retry=False,
         task_soft_time_limit=settings.job_timeout_seconds,
-        task_time_limit=settings.job_timeout_seconds + 15,
+        task_time_limit=settings.job_timeout_seconds + PROCESSING_GRACE_SECONDS,
         worker_max_tasks_per_child=10,
         worker_max_memory_per_child=1500000,
         broker_transport_options={"confirm_publish": True},
@@ -37,15 +37,19 @@ def make_celery(settings: Settings) -> Celery:
 class CeleryPublisher:
     """Публикует только UUID и использует отдельный application vhost."""
 
-    def __init__(self, client: Celery):
-        """Принимает сконфигурированный клиент без создания брокера."""
-        self.client = client
+    def __init__(self, client: Celery, queue_wait: int):
+        """Принимает сконфигурированный клиент и лимит ожидания доставки."""
+        self.client, self.queue_wait = client, queue_wait
 
     def publish(self, job_id: str) -> None:
         """Ограничивает ожидание недоступного RabbitMQ и сообщает понятную ошибку."""
         try:
             self.client.send_task(
-                "contract_diff.process", args=[job_id], task_id=job_id, retry=False, expires=3600
+                "contract_diff.process",
+                args=[job_id],
+                task_id=job_id,
+                retry=False,
+                expires=self.queue_wait,
             )
         except Exception as exc:
             raise DocumentError("Очередь обработки недоступна; проверьте общий RabbitMQ") from exc

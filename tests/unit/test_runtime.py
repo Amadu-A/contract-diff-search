@@ -10,6 +10,8 @@ import pytest
 from pydantic import ValidationError
 
 from app import worker_health
+from app.domain.models import PROCESSING_GRACE_SECONDS
+from app.infrastructure.queue import CeleryPublisher, make_celery
 from app.runtime import configure_native_threads
 from app.settings import Settings
 
@@ -20,6 +22,21 @@ def test_invalid_integration_secret_is_not_reflected_in_configuration_error():
     with pytest.raises(ValidationError) as failure:
         Settings(_env_file=None, telegram_integration_token=secret)
     assert secret not in str(failure.value)
+
+
+def test_broker_expiration_and_worker_time_limit_use_separate_settings(settings, monkeypatch):
+    """Брокер получает лимит ожидания, а worker отсчитывает независимый лимит обработки."""
+    settings.queue_wait_seconds = 171
+    settings.job_timeout_seconds = 317
+    celery = make_celery(settings)
+    sent = []
+    monkeypatch.setattr(celery, "send_task", lambda *args, **kwargs: sent.append(kwargs))
+
+    CeleryPublisher(celery, settings.queue_wait_seconds).publish("test-job")
+
+    assert [request["expires"] for request in sent] == [171]
+    assert celery.conf.task_soft_time_limit == 317
+    assert celery.conf.task_time_limit == 317 + PROCESSING_GRACE_SECONDS
 
 
 def test_native_limits_override_inherited_excessive_values(settings, monkeypatch):

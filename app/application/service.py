@@ -28,6 +28,7 @@ from app.application.ports import (
 from app.application.queries import integration_status
 from app.domain.comparison import compare
 from app.domain.models import (
+    PROCESSING_GRACE_SECONDS,
     TERMINAL,
     AccessDenied,
     AIModes,
@@ -50,6 +51,7 @@ class Limits:
     timeout: int
     comparison_exclusions: EquivalenceGroups = ()
     ocr_comparison_exclusions: EquivalenceGroups = ()
+    queue_wait: int = 3600
 
 
 def owner_hash(capability: str) -> str:
@@ -107,7 +109,7 @@ class ComparisonService:
             "В очереди",
             now,
             now,
-            now + self.limits.timeout + self.limits.retention,
+            now + self.limits.queue_wait,
             full or ai_unverified,
             Path(old_name.replace("\\", "/")).name[:240],
             Path(new_name.replace("\\", "/")).name[:240],
@@ -131,7 +133,9 @@ class ComparisonService:
             job, self.limits.max_jobs, max_active_jobs or self.limits.max_session_jobs
         )
         if existing:
-            if existing.status == JobStatus.EXPIRED or existing.expires <= now:
+            if existing.status == JobStatus.EXPIRED or (
+                existing.status in TERMINAL and existing.expires <= now
+            ):
                 raise DocumentError("Срок хранения истёк", status_code=410, code="result_expired")
             return existing
         try:
@@ -178,7 +182,9 @@ class ComparisonService:
             and not (viewer and self.repository.can_view(job_id, owner_hash(viewer), time.time()))
         ):
             raise AccessDenied()
-        if job.status == JobStatus.EXPIRED or job.expires <= time.time():
+        if job.status == JobStatus.EXPIRED or (
+            job.status in TERMINAL and job.expires <= time.time()
+        ):
             if not allow_expired:
                 raise DocumentError(
                     "Срок хранения истёк; загрузите документы повторно",
@@ -269,7 +275,7 @@ class ComparisonService:
             raise DocumentError("Нет сохранённого результата для повтора ИИ")
         if not self.repository.requeue_ai(
             job_id,
-            time.time() + self.limits.timeout + self.limits.retention,
+            time.time() + self.limits.queue_wait,
             self.limits.max_session_jobs,
         ):
             raise DocumentError("Проверка уже выполняется")
@@ -277,37 +283,51 @@ class ComparisonService:
             self.publisher.publish(job_id)
         except Exception:
             self.repository.update(
-                job_id, status=JobStatus.WARNINGS, stage="Повтор не поставлен в очередь"
+                job_id,
+                status=JobStatus.WARNINGS,
+                stage="Повтор не поставлен в очередь",
+                expires=job.expires,
             )
             raise
         return self.owned_job(job_id, capability)
 
     def cancel(self, job_id: str, capability: str) -> ComparisonJob:
         """Ставит флаг отмены; worker завершает дочерние процессы через checkpoint."""
-        job = self.owned_job(job_id, capability)
-        if job.status not in TERMINAL:
-            self.repository.update(
+        while True:
+            job = self.owned_job(job_id, capability)
+            if job.status in TERMINAL:
+                return job
+            if self.repository.update(
                 job_id,
+                expected=job,
                 status=JobStatus.CANCELLED,
                 stage="Отменено",
                 expires=time.time() + self.limits.retention,
-            )
-        return self.owned_job(job_id, capability)
+            ):
+                return self.owned_job(job_id, capability)
 
     def delete(self, job_id: str, capability: str) -> None:
         """Закрывает доступ немедленно; очистка активного каталога выполняется после остановки worker."""
-        job = self.owned_job(job_id, capability)
-        self.repository.update(
-            job_id, status=JobStatus.EXPIRED, stage="Удалено", expires=time.time()
-        )
-        if job.status != JobStatus.PROCESSING:
-            self.storage.delete(job_id)
+        while True:
+            job = self.owned_job(job_id, capability)
+            if self.repository.update(
+                job_id,
+                expected=job,
+                status=JobStatus.EXPIRED,
+                stage="Удалено",
+                expires=time.time(),
+            ):
+                if job.status != JobStatus.PROCESSING:
+                    self.storage.delete(job_id)
+                return
 
     @timed("comparison_process")
     def process(self, job_id: str) -> None:
         """Сохраняет алгоритмический checkpoint перед ИИ и публикует только при действующей аренде."""
         lease = uuid4().hex
-        if not self.repository.claim(job_id, lease):
+        if not self.repository.claim(
+            job_id, lease, self.limits.queue_wait, self.limits.timeout + PROCESSING_GRACE_SECONDS
+        ):
             return
         job = self.repository.get(job_id)
         directory = self.storage.directory(job_id)
@@ -442,12 +462,13 @@ class ComparisonService:
                     for d in result.differences
                 )
             )
-            self.repository.finish(
+            if not self.repository.finish(
                 job_id,
                 lease,
                 JobStatus.WARNINGS if warning else JobStatus.COMPLETED,
                 time.time() + self.limits.retention,
-            )
+            ):
+                raise Cancelled()
         except Cancelled:
             current = self.repository.get(job_id)
             # Не удаляем файлы нового владельца аренды или сохранённый базовый результат.
@@ -487,29 +508,40 @@ class ComparisonService:
             )
 
     def cleanup(self) -> None:
-        """Закрывает доступ по TTL и завершает зависшие задания после перезапуска."""
+        """Завершает задачи по срокам очереди и обработки, затем удаляет результат по TTL."""
         now = time.time()
         self.storage.cleanup_transients(now - self.limits.retention)
-        for job in self.repository.due(now, now - self.limits.timeout):
+        processing_before = now - self.limits.timeout - PROCESSING_GRACE_SECONDS
+        for job in self.repository.due(now, now - self.limits.queue_wait, processing_before):
             if job.status in {JobStatus.QUEUED, JobStatus.PROCESSING}:
                 if self.storage.has_result(job.id):
                     self.repository.update(
                         job.id,
+                        expected=job,
                         status=JobStatus.WARNINGS,
                         stage="ИИ-проверка прервана; можно повторить",
                         expires=now + self.limits.retention,
                         error="Обработчик прерван; базовый результат сохранён",
                     )
                     continue
-                self.repository.update(
+                queued = job.status == JobStatus.QUEUED
+                changed = self.repository.update(
                     job.id,
+                    expected=job,
                     status=JobStatus.FAILED,
-                    stage="Прервано по времени",
+                    stage="Истёк срок ожидания" if queued else "Прервано по времени",
                     expires=now + self.limits.retention,
-                    error="Обработчик прерван или превышен срок выполнения",
+                    error="Превышен срок ожидания в очереди"
+                    if queued
+                    else "Обработчик прерван или превышен срок выполнения",
                 )
             else:
-                self.repository.update(
-                    job.id, status=JobStatus.EXPIRED, stage="Срок хранения истёк", expires=now
+                changed = self.repository.update(
+                    job.id,
+                    expected=job,
+                    status=JobStatus.EXPIRED,
+                    stage="Срок хранения истёк",
+                    expires=now,
                 )
-            self.storage.delete(job.id)
+            if changed:
+                self.storage.delete(job.id)

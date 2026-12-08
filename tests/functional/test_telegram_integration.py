@@ -222,7 +222,7 @@ def test_status_reports_checkpoint_while_ai_is_still_processing(bot, service, do
     from tests.factories import version
 
     job_id = send(bot, documents, ai_unverified="true").json()["job_id"]
-    assert service.repository.claim(job_id, "test-lease")
+    assert service.repository.claim(job_id, "test-lease", 3600, 3600)
     service.storage.write_result(
         job_id, compare(version(["2.2. Аванс 70%"]), version(["2.2. Аванс 50%"]))
     )

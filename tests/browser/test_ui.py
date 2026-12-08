@@ -530,6 +530,32 @@ def test_marked_rows_survive_pagination_and_filters_then_reset(live_server, brow
     expect(page.locator("[data-marked-count]")).to_have_text("0")
 
 
+def test_queue_deadline_waits_for_server_status(live_server, browser_page, tmp_path):
+    """Истечение времени очереди не останавливает polling до ответа сервера."""
+    from playwright.sync_api import expect
+
+    from tests.fakes import RecordingPublisher
+
+    url, service = live_server
+    service.publisher = RecordingPublisher()
+    page = browser_page
+    page.goto(url)
+    for side in ("old", "new"):
+        path = pdf(tmp_path / f"{side}.pdf", ["Synthetic contract"])
+        page.locator(f"[data-upload={side}] [data-file-input]").set_input_files(str(path))
+    page.locator("[data-start]").click()
+    expect(page.locator("[data-stage]")).to_have_text("В очереди")
+    (job_id,) = service.publisher.ids
+    status_url = f"{url}/api/v1/comparisons/{job_id}"
+    with page.expect_response(status_url) as elapsed:
+        service.repository.update(job_id, expires=time.time() - 1)
+    assert elapsed.value.json()["expires"] < time.time()
+    with page.expect_response(status_url, timeout=5000):
+        expect(page.locator("[data-stage]")).to_have_text("В очереди")
+    service.cleanup()
+    expect(page.locator("[data-stage]")).to_have_text("Превышен срок ожидания в очереди")
+
+
 @pytest.mark.parametrize("action", ["new_job", "delete", "ttl"])
 def test_marked_selection_clears_on_lifecycle_changes(live_server, browser_page, tmp_path, action):
     """Новое задание, удаление и истечение TTL очищают прежний набор отметок и ссылок."""

@@ -65,6 +65,7 @@ services:
   worker:
     <<: *app
     command: [python, -m, app.worker]
+    scale: 4
     cpus: 2
     mem_limit: 3g
     healthcheck:

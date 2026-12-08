@@ -180,17 +180,20 @@ class SqliteJobRepository:
                 is not None
             )
 
-    def claim(self, job_id: str, lease: str) -> bool:
-        """Одна доставка получает аренду; повторная не запускает второй конвейер."""
+    def claim(self, job_id: str, lease: str, queue_wait: int, runtime: int) -> bool:
+        """Запускает таймер обработки при единственном захвате задания в пределах ожидания."""
         with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            now = time.time()
             cursor = db.execute(
-                "UPDATE jobs SET status='processing', stage='Извлечение', lease=?, updated=? WHERE id=? AND status='queued'",
-                (lease, time.time(), job_id),
+                "UPDATE jobs SET status='processing', stage='Извлечение', lease=?, updated=?, expires=? "
+                "WHERE id=? AND status='queued' AND expires>? AND updated>?",
+                (lease, now, now + runtime, job_id, now, now - queue_wait),
             )
             return cursor.rowcount == 1
 
-    def update(self, job_id: str, **changes) -> None:
-        """Обновляет только известные поля; динамические имена извне не принимаются."""
+    def update(self, job_id: str, *, expected: ComparisonJob | None = None, **changes) -> bool:
+        """Обновляет известные поля и позволяет очистке учитывать конкурирующие переходы."""
         if not changes or not set(changes) <= {
             "status",
             "stage",
@@ -204,15 +207,22 @@ class SqliteJobRepository:
         changes["updated"] = time.time()
         if "ai_progress" in changes:
             changes["ai_progress"] = json.dumps(changes["ai_progress"])
+        where, params = "id=?", (job_id,)
+        if expected is not None:
+            where += " AND status=? AND lease=? AND updated=? AND expires=?"
+            params += (expected.status, expected.lease, expected.updated, expected.expires)
         with self.connection() as db:
-            db.execute(
-                f"UPDATE jobs SET {','.join(f'{k}=?' for k in changes)} WHERE id=?",
-                (*changes.values(), job_id),
+            cursor = db.execute(
+                f"UPDATE jobs SET {','.join(f'{k}=?' for k in changes)} WHERE {where}",
+                (*changes.values(), *params),
             )
+            if cursor.rowcount != 1:
+                return False
             if changes.get("status") == "expired":
                 db.execute(
                     "UPDATE jobs SET old_name='', new_name='', error='' WHERE id=?", (job_id,)
                 )
+            return True
 
     def finish(self, job_id: str, lease: str, status: str, expires: float, error: str = "") -> bool:
         """Не позволяет позднему результату перезаписать отменённое задание."""
@@ -223,12 +233,15 @@ class SqliteJobRepository:
             )
             return cursor.rowcount == 1
 
-    def due(self, now: float, stale_before: float) -> list[ComparisonJob]:
-        """Находит TTL и зависшие задачи; удаляет старые обезличенные tombstone-записи."""
+    def due(
+        self, now: float, queued_before: float, processing_before: float
+    ) -> list[ComparisonJob]:
+        """Находит истёкшие сроки, включая устаревшие записи с прежней схемой expires."""
         with self.connection() as db:
             rows = db.execute(
-                "SELECT * FROM jobs WHERE status!='expired' AND (expires <= ? OR (status IN ('queued','processing') AND updated <= ?))",
-                (now, stale_before),
+                "SELECT * FROM jobs WHERE status!='expired' AND (expires<=? "
+                "OR (status='queued' AND updated<=?) OR (status='processing' AND updated<=?))",
+                (now, queued_before, processing_before),
             ).fetchall()
             db.execute("DELETE FROM jobs WHERE status='expired' AND updated < ?", (now - 3600,))
             db.execute("DELETE FROM result_access WHERE expires<=?", (now,))

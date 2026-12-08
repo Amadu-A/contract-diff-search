@@ -2,14 +2,18 @@
 """Полный жизненный цикл HTTP и сценариев с настоящим SQLite/файловым хранилищем."""
 
 import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.application.service import ComparisonService, Limits
-from app.domain.models import DocumentError, JobStatus
+from app.domain.models import PROCESSING_GRACE_SECONDS, ComparisonJob, DocumentError, JobStatus
 from app.infrastructure.repository import SqliteJobRepository
 from app.infrastructure.storage import FileStorage
+from app.settings import Settings
 from app.web.api import create_app
 from tests.factories import pdf, version
 from tests.fakes import FailingVerifier, FakeExporter, FakeExtractor, RecordingPublisher
@@ -166,6 +170,129 @@ def test_expiry_and_stale_recovery(client, service, tmp_path):
     service.cleanup()
     assert service.repository.get(job["id"]).status == JobStatus.EXPIRED
     assert not service.storage.directory(job["id"]).exists()
+
+
+def test_wait_processing_and_retention_have_separate_deadlines(
+    client, service, tmp_path, monkeypatch
+):
+    """Ожидание расходует только свой бюджет, а хранение отсчитывается после обработки."""
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    service.limits = replace(service.limits, queue_wait=120, timeout=60, retention=300)
+    original = now
+    job_id = upload(client, tmp_path).json()["id"]
+    base = f"/api/v1/comparisons/{job_id}"
+    assert service.repository.get(job_id).expires == original + 120
+
+    now = original + 100
+    service.cleanup()
+    assert client.get(base).json()["status"] == JobStatus.QUEUED
+    assert service.repository.claim(job_id, "lease", 120, 60 + PROCESSING_GRACE_SECONDS)
+    assert service.repository.get(job_id).expires == now + 60 + PROCESSING_GRACE_SECONDS
+
+    now = original + 121
+    service.cleanup()
+    assert client.get(base).json()["status"] == JobStatus.PROCESSING
+
+    now = original + 176
+    service.cleanup()
+    assert client.get(base).json()["status"] == JobStatus.FAILED
+    assert service.repository.get(job_id).expires == now + 300
+    assert not service.storage.directory(job_id).exists()
+
+    now += 301
+    service.cleanup()
+    assert client.get(base).status_code == 410
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_expired_queue_delivery_does_not_start_worker(
+    client, service, tmp_path, monkeypatch, legacy
+):
+    """Просроченная доставка безопасна до запуска уборки, включая записи прежней версии."""
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    service.limits = replace(service.limits, queue_wait=30, timeout=300)
+    job_id = upload(client, tmp_path).json()["id"]
+    if legacy:
+        service.repository.update(job_id, expires=now + 7200)
+    now += 31
+    service.process(job_id)
+    assert service.extractor.calls == 0
+    service.cleanup()
+    current = service.repository.get(job_id)
+    assert current.status == JobStatus.FAILED
+    assert current.error == "Превышен срок ожидания в очереди"
+    assert not service.storage.directory(job_id).exists()
+
+
+def test_cleanup_does_not_replace_concurrent_completion(client, service, tmp_path, monkeypatch):
+    """Завершение, успевшее после чтения выборки очистки, сохраняет каталог и новый TTL."""
+    job_id = upload(client, tmp_path).json()["id"]
+    repository = service.repository
+    assert repository.claim(job_id, "lease", 3600, 3600)
+    repository.update(job_id, expires=time.time() - 1)
+    find_due = repository.due
+
+    def due(*args):
+        """Фиксирует завершение после получения устаревшей выборки."""
+        candidates = find_due(*args)
+        assert repository.finish(job_id, "lease", JobStatus.COMPLETED, time.time() + 3600)
+        return candidates
+
+    monkeypatch.setattr(repository, "due", due)
+    service.cleanup()
+    assert repository.get(job_id).status == JobStatus.COMPLETED
+    assert service.storage.directory(job_id).is_dir()
+
+
+def test_delete_after_concurrent_claim_keeps_active_files(client, service, tmp_path, monkeypatch):
+    """Удаление перечитывает фактического владельца файлов при конкурентном старте."""
+    job_id = upload(client, tmp_path).json()["id"]
+    repository = service.repository
+    update_job = repository.update
+
+    def update(identifier, *, expected=None, **changes):
+        """При первом запросе на удаление worker захватывает ещё ожидающее задание."""
+        if expected is not None and expected.status == JobStatus.QUEUED:
+            assert repository.claim(job_id, "lease", 3600, 3600)
+        return update_job(identifier, expected=expected, **changes)
+
+    monkeypatch.setattr(repository, "update", update)
+    base = f"/api/v1/comparisons/{job_id}"
+    assert client.delete(base).status_code == 204
+    assert client.get(base).status_code == 410
+    assert service.storage.directory(job_id).is_dir()
+
+
+def test_global_capacity_100_is_atomic_and_releases_on_delete_and_ttl(service):
+    """Параллельная бронь учитывает завершённые результаты и освобождает места после очистки."""
+    maximum = Settings(_env_file=None, max_jobs=100).max_jobs
+    repository = service.repository
+
+    def reserve(_):
+        """Создаёт метаданные отдельного владельца, возвращая принятую бронь."""
+        now, job_id = time.time(), str(uuid4())
+        job = ComparisonJob(
+            job_id, job_id, JobStatus.COMPLETED, "Готово", now, now, now + 3600, False, "", ""
+        )
+        try:
+            repository.create(job, maximum, 2)
+        except DocumentError as exc:
+            assert exc.status_code == 429 and exc.code == "job_limit"
+            return None
+        return job_id
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        accepted = [job_id for job_id in executor.map(reserve, range(104)) if job_id]
+    assert len(accepted) == 100
+    assert reserve(None) is None
+
+    repository.update(accepted[0], status=JobStatus.EXPIRED, expires=time.time())
+    repository.update(accepted[1], expires=time.time() - 1)
+    service.cleanup()
+    assert reserve(None) and reserve(None)
+    assert reserve(None) is None
 
 
 def test_bad_format_and_broker_failure_clean_up(client, service, tmp_path):

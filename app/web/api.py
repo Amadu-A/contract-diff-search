@@ -203,7 +203,9 @@ def create_app(
                 httponly=True,
                 secure=settings.cookie_secure,
                 samesite="strict",
-                max_age=settings.job_timeout_seconds + settings.retention_seconds + 3600,
+                max_age=settings.queue_wait_seconds
+                + settings.job_timeout_seconds
+                + settings.retention_seconds,
                 path="/",
             )
         response.headers.update(
