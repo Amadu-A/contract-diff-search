@@ -55,9 +55,26 @@ def test_handwritten_warning_is_visible_in_report_when_ordinary_warnings_hidden(
     assert report.status_code == 200
     text = "\n".join(page.extract_text() for page in PdfReader(io.BytesIO(report.content)).pages)
     text = " ".join(text.split())
+    assert "Результаты сравнения" in text
+    assert "Выявлено 0 подтверждённых различий." in text
+    assert "В отчёт включены подтверждённые изменения." in text
+    assert "Покрытие сравнения неполное" not in text
+    assert "Записей, требующих проверки" not in text
     assert "рукописная отметка" in text
     assert "Не подтверждено" in text
     assert "ОБЫЧНЫЙ_ШУМ_OCR" not in text
+    assert "Требуют проверки — не подтверждены" not in text
+    report = client.get(base + "/report?view=review&show_unverified=true")
+    assert report.status_code == 200
+    text = " ".join(
+        " ".join(
+            page.extract_text() for page in PdfReader(io.BytesIO(report.content)).pages
+        ).split()
+    )
+    assert "Выявлено 0 подтверждённых различий." in text
+    assert "Требуют проверки — не подтверждены" in text
+    assert "ОБЫЧНЫЙ_ШУМ_OCR" in text
+    assert "включено в отчёт:" not in text
 
 
 def review_ids(client, base):
@@ -125,6 +142,7 @@ def test_marked_uses_saved_rows_ignores_filters_and_keeps_raw_contract(client, s
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
     text = "".join(page.extract_text() for page in PdfReader(io.BytesIO(response.content)).pages)
+    assert "Выявлено 2 подтверждённых различия." in text
     assert "70%" in text and "50%" in text and "AI_BEFORE" in text and "AI_AFTER" in text
     assert "UNVERIFIED" not in text
     assert service.storage.read_result(job_id) == saved

@@ -13,14 +13,17 @@
   </div>
 </form>
 <p class="details__meta" data-read-only-note hidden>Просмотр готового результата. Изменение, повтор ИИ и удаление недоступны.</p>
-<div class="progress" role="status" aria-live="polite" data-progress hidden><span class="progress__spinner"></span><strong data-stage>В очереди</strong><span data-ai-status></span></div>
+<div class="progress" role="status" aria-live="polite" data-progress hidden><span class="progress__spinner"></span><strong data-stage>В очереди</strong><span data-confirmed-summary hidden></span></div>
 <details class="ai-progress" data-ai-progress hidden aria-label="Статус ИИ-проверки">
   <summary>Подробности ИИ-проверки</summary>
   <header><h2 class="visually-hidden">Статус ИИ-проверки</h2><button class="button" type="button" data-ai-details>Подробнее</button></header>
   <p data-ai-mode-full></p><p data-ai-mode-unverified></p><p data-ai-resolution></p>
   <div data-ai-operations hidden></div>
 </details>
-<button class="button" type="button" data-ai-retry hidden>Повторить незавершённые проверки ИИ</button>
+<div data-ai-retry-controls hidden>
+  <button class="button" type="button" data-ai-retry>Продолжить проверку ИИ</button>
+  <span class="details__meta" data-ai-retry-hint>Продолжение ИИ-проверки необязательно</span>
+</div>
 <section class="review-summary" aria-label="Сводка сравнения">
   <div class="review-summary__counts" aria-live="polite">
     <strong>Подтверждено: <span data-stat="total">—</span></strong>
@@ -35,7 +38,10 @@
     <a class="button button--primary" data-export-report aria-disabled="true">⤓ Скачать отчёт</a>
   </div>
 </section>
-<aside class="review-warning" data-warning hidden role="status"><span data-warning-text></span><button class="button button--quiet" type="button" data-show-unverified>Показать эти места</button></aside>
+<details data-warning hidden>
+  <summary class="details__meta">Подробности проверки</summary>
+  <div class="review-warning"><span data-warning-text></span><button class="button button--quiet" type="button" data-show-unverified>Показать эти места</button></div>
+</details>
 <section class="workspace" aria-label="Сравнение редакций">
   <aside class="differences" aria-label="Найденные различия">
     <header class="differences__header"><h2>Различия <span data-list-count>0</span></h2><button class="button differences__filter-toggle" type="button" data-filter-toggle aria-label="Фильтры" aria-expanded="false">☷ Фильтры</button></header>

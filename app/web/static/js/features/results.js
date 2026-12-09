@@ -10,6 +10,8 @@ const causes = {ocr_uncertain:'Распознавание неоднозначн
 const node = selector => document.querySelector(selector);
 const nodes = selector => [...document.querySelectorAll(selector)];
 const rowKey = item => item?.review_id || item?.id;
+const confirmationForms = {one:'подтверждённое различие',few:'подтверждённых различия',many:'подтверждённых различий'};
+const plural = new Intl.PluralRules('ru');
 
 function valueText(item, side) {
   if (item[`${side}_text`]) return item[`${side}_text`];
@@ -203,11 +205,10 @@ export class Results {
 
   /** Диагностика остаётся доступной, но не смешивается с подтверждёнными изменениями. */
   async setResult(job, summary, quiet = false, ready = true) {
-    if (this.job !== job) this.clearMarks();
-    this.job = job;
+    if (this.job !== job.id) this.clearMarks();
+    this.job = job.id;
     this.ready = ready;
-    this.warnings = summary.warnings || [];
-    this.aiStatus = summary.ai_status;
+    this.checkError = job.error || (summary.ai_status === 'failed' ? 'Не удалось завершить ИИ-проверку.' : '');
     this.updateMarked();
     await this.load(false, quiet);
   }
@@ -240,11 +241,12 @@ export class Results {
       const counter = node(`[data-stat="${key}"]`);
       if (counter) counter.textContent = value;
     }
-    const remaining = response.statistics.unverified || 0;
-    const warnings = this.warnings || [];
-    node('[data-warning]').hidden = !(remaining || warnings.length || ['failed','partial'].includes(this.aiStatus));
-    node('[data-warning-text]').textContent = remaining ? `Требуют дополнительной проверки: ${remaining} записей. Они не входят в число подтверждённых изменений.` : warnings.length ? 'Есть ограничения проверки.' : 'ИИ-проверка выполнена не полностью.';
-    node('[data-warning-text]').title = warnings.join('. ');
+    const {total, unverified: remaining} = response.statistics;
+    node('[data-confirmed-summary]').textContent = `Найдено ${total} ${confirmationForms[plural.select(total)]}.`;
+    const reviewNotice = remaining ? 'Некоторые фрагменты требуют визуальной проверки.' : '';
+    const warning = [this.checkError, reviewNotice].filter(Boolean).join(' ');
+    node('[data-warning]').hidden = !warning;
+    node('[data-warning-text]').textContent = warning;
     node('[data-show-unverified]').hidden = !remaining;
     node('[data-filtered-count]').textContent = response.total;
     node('[data-list-count]').textContent = response.total;
@@ -442,6 +444,9 @@ export class Results {
     node('[data-filtered-count]').textContent = '—';
     node('[data-load-more]').hidden = true;
     node('[data-warning]').hidden = true;
+    node('[data-warning]').open = false;
+    node('[data-confirmed-summary]').hidden = true;
+    node('[data-confirmed-summary]').textContent = '';
     for (const counter of nodes('[data-stat]')) counter.textContent = '—';
     this.updateReport();
     this.clearDetails('Различия появятся после анализа документов');

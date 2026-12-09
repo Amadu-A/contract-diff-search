@@ -48,6 +48,9 @@ def test_report_uses_saved_result_without_restarting_pipeline(client, service, t
         assert "attachment" in response.headers["content-disposition"]
         text = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(response.content)).pages)
         assert "Отчёт по сравнению редакций" in text
+        assert "Результаты сравнения" in text
+        assert "Выявлено 1 подтверждённое различие." in text
+        assert "В отчёт включены подтверждённые изменения." in text
         assert "Было (наша" in text and "Стало (версия" in text
         assert "70%" in text and "50%" in text and "Подтверждено" in text
     assert service.extractor.calls == before
@@ -120,6 +123,9 @@ def test_report_visibility_hides_all_uncertainties_without_changing_saved_result
             and "ConfirmedBefore" in text
             and "ConfirmedAfter" in text
         )
+        assert "Выявлено2подтверждённыхразличия." in text
+        assert "непроверенныхобластей:" not in text
+        assert ("Непроверенныеобласти" in text) == show
         for marker in ("Region", "OCR", "Ambiguous", "Legacy", "Hypothesis"):
             assert (marker + "Before" in text) == show
             assert (marker + "After" in text) == show

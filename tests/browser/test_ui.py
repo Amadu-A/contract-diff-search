@@ -73,13 +73,13 @@ def test_unverified_filters_include_ambiguous_matches_without_design_changes(
     for side in ("old", "new"):
         page.locator(f"[data-upload={side}] [data-file-input]").set_input_files(str(path))
     page.locator("[data-start]").click()
-    expect(page.locator("[data-stage]")).to_contain_text(
-        __import__("re").compile("Сравнение завершено|Фрагменты не удалось проверить"),
-        timeout=60000,
-    )
-    expect(page.locator("[data-warning-text]")).to_contain_text("3 записей")
-
-    expect(page.locator("[data-warning]")).to_be_visible()
+    expect(page.locator("[data-stage]")).to_have_text("Сравнение завершено.", timeout=60000)
+    confirmation = page.locator("[data-confirmed-summary]")
+    expect(confirmation).to_have_text("Найдено 1 подтверждённое различие.")
+    warning = page.locator("[data-warning-text]")
+    expect(warning).to_be_hidden()
+    page.get_by_text("Подробности проверки", exact=True).click()
+    expect(warning).to_have_text("Некоторые фрагменты требуют визуальной проверки.")
     page.locator("[data-filter-toggle]").click()
     choose_categories(page, "unverified_region")
     expect(page.locator("[data-differences] [data-index]")).to_have_count(3)
@@ -91,7 +91,8 @@ def test_unverified_filters_include_ambiguous_matches_without_design_changes(
     expect(page.locator("[data-differences] [data-index]")).to_have_count(3)
     page.locator("[data-show-unverified-toggle]").uncheck()
     expect(page.locator("[data-differences] [data-index]")).to_have_count(1)
-    expect(page.locator("[data-warning-text]")).to_contain_text("3 записей")
+    expect(warning).to_be_visible()
+    expect(confirmation).to_have_text("Найдено 1 подтверждённое различие.")
 
     report = page.locator("[data-export-report]")
     for show in (False, True, False):
@@ -106,7 +107,7 @@ def test_unverified_filters_include_ambiguous_matches_without_design_changes(
         text = "".join(p.extract_text() for p in PdfReader(output).pages)
         assert ("Товар" in text) == show
         assert "70%" in text and "50%" in text
-        expect(page.locator("[data-warning-text]")).to_contain_text("3 записей")
+        expect(warning).to_be_visible()
     page.locator("[data-show-unverified]").click()
     expect(report).to_have_attribute(
         "href", __import__("re").compile(r"show_unverified=true(?:&|$)")
@@ -136,10 +137,11 @@ def test_report_button_alignment_download_and_reset(live_server, browser_page, t
         path = pdf(tmp_path / f"{side}.pdf", [f"2.2. Advance payment is {amount}%."])
         page.locator(f"[data-upload={side}] [data-file-input]").set_input_files(str(path))
     page.locator("[data-start]").click()
-    expect(page.locator("[data-stage]")).to_contain_text(
-        __import__("re").compile("Сравнение завершено|Фрагменты не удалось проверить"),
-        timeout=60000,
+    expect(page.locator("[data-stage]")).to_have_text("Сравнение завершено.", timeout=60000)
+    expect(page.locator("[data-confirmed-summary]")).to_have_text(
+        "Найдено 1 подтверждённое различие."
     )
+    expect(page.locator("[data-ai-retry-hint]")).to_be_hidden()
     expect(button).to_contain_text("Скачать отчёт")
     expect(button).to_have_attribute(
         "href", __import__("re").compile(r"show_unverified=false(?:&|$)")
@@ -160,8 +162,33 @@ def test_report_button_alignment_download_and_reset(live_server, browser_page, t
     page.set_viewport_size({"width": 800, "height": 900})
     expect(button).to_be_visible()
     page.locator("[data-reset]").click()
+    expect(page.locator("[data-confirmed-summary]")).to_be_hidden()
     expect(button).not_to_have_attribute("href")
     expect(button).to_have_attribute("aria-disabled", "true")
+
+
+def test_processing_error_remains_visible(live_server, browser_page, tmp_path, monkeypatch):
+    """Ошибка обработки до сохранения результата отображается вместо сообщения о завершении."""
+    from playwright.sync_api import expect
+
+    from app.domain.models import DocumentError
+
+    url, service = live_server
+    message = "Не удалось извлечь текст из документа"
+
+    def fail(*args, **kwargs):
+        raise DocumentError(message)
+
+    monkeypatch.setattr(service.extractor, "extract", fail)
+    path = pdf(tmp_path / "source.pdf", ["2.2. Advance payment is 70%."])
+    page = browser_page
+    page.goto(url)
+    for side in ("old", "new"):
+        page.locator(f"[data-upload={side}] [data-file-input]").set_input_files(str(path))
+    page.locator("[data-start]").click()
+    expect(page.locator("[data-stage]")).to_have_text(message, timeout=60000)
+    expect(page.locator("[data-confirmed-summary]")).to_be_hidden()
+    expect(page.locator("[data-export-report]")).to_have_attribute("aria-disabled", "true")
 
 
 @pytest.mark.parametrize(
@@ -646,27 +673,35 @@ def test_ai_controls_and_visibility_export_without_recomparison(
         page.locator("[data-start]").click()
     job = accepted.value.json()
     assert (job["ai_full"], job["ai_unverified"]) == (False, targeted)
-    expect(page.locator("[data-stage]")).to_contain_text(
-        __import__("re").compile("Сравнение завершено|Фрагменты не удалось проверить"),
-        timeout=60000,
+    expect(page.locator("[data-stage]")).to_have_text("Сравнение завершено.", timeout=60000)
+    expect(page.locator("[data-confirmed-summary]")).to_have_text(
+        "Найдено 1 подтверждённое различие."
     )
     expect(page.locator("[data-stat=total]")).to_have_text("1")
-    expect(page.locator("[data-warning-text]")).to_contain_text("1 записей")
+    page.get_by_text("Подробности проверки", exact=True).click()
+    expect(page.locator("[data-warning-text]")).to_contain_text(
+        "Некоторые фрагменты требуют визуальной проверки."
+    )
     expect(page.locator("[data-list-count]")).to_have_text("1")
     page.locator("[data-filter-toggle]").click()
     if failure:
-        expect(page.locator("[data-ai-retry]")).to_be_visible()
+        retry = page.get_by_role("button", name="Продолжить проверку ИИ", exact=True)
+        expect(retry).to_be_visible()
+        expect(
+            page.get_by_text("Продолжение ИИ-проверки необязательно", exact=True)
+        ).to_be_visible()
         page.locator("[data-mark-difference]").first.check()
         expect(page.locator("[data-marked-count]")).to_have_text("1")
         calls_before_retry = len(calls)
         failures["enabled"] = False
-        page.locator("[data-ai-retry]").click()
+        retry.click()
         expect(page.locator("[data-marked-count]")).to_have_text("0")
         expect(page.locator("[data-export-marked]")).to_be_disabled()
         expect(page.locator("[data-cancel]")).to_be_visible()
         expect(page.locator("[data-cancel]")).to_be_hidden(timeout=60000)
         expect(page.locator("[data-ai-retry]")).to_be_hidden()
         assert len(calls) == calls_before_retry
+    expect(page.locator("[data-ai-retry-hint]")).to_be_hidden()
     if targeted:
         expect(page.locator("[data-ai-progress]")).to_be_hidden()
         operations = page.request.get(
@@ -678,7 +713,9 @@ def test_ai_controls_and_visibility_export_without_recomparison(
     before_calls = len(calls), len(reviewer.calls)
     page.locator("[data-show-unverified-toggle]").uncheck()
     expect(page.locator("[data-list-count]")).to_have_text("1")
-    expect(page.locator("[data-warning-text]")).to_contain_text("1 записей")
+    expect(page.locator("[data-warning-text]")).to_contain_text(
+        "Некоторые фрагменты требуют визуальной проверки."
+    )
     assert page.locator(".viewer__region--warning").count() == 0
     for side in ("old", "new"):
         link = page.locator(f"[data-viewer={side}] [data-export-pdf]")

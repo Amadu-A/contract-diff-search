@@ -14,6 +14,8 @@ if (readOnly && window.location.hash) history.replaceState(null, '', window.loca
 const start = document.querySelector('[data-start]');
 const cancel = document.querySelector('[data-cancel]');
 const progress = document.querySelector('[data-progress]');
+const stage = document.querySelector('[data-stage]');
+const confirmedSummary = document.querySelector('[data-confirmed-summary]');
 const reportDownload = document.querySelector('[data-export-report]');
 
 /** Убирает ссылку на прежний отчёт при новом запуске, сбросе и истечении TTL. */
@@ -96,7 +98,7 @@ async function displayResult(job, run, quiet = false) {
     await Promise.all(viewers.map(viewer => viewer.refreshRegions()));
     if (run !== generation) return;
   }
-  await results.setResult(job.id, summary, quiet, terminalStatus(job.status));
+  await results.setResult(job, summary, quiet, terminalStatus(job.status));
   if (run !== generation) return;
   results.updateReport();
   aiProgress.update(job, summary.ai_progress, summary.verification_metrics);
@@ -127,6 +129,7 @@ async function retryAI() {
   }
   progress.hidden = false;
   progress.classList.remove('progress--done');
+  confirmedSummary.hidden = true;
   poll(currentJob.id, run);
 }
 
@@ -155,9 +158,9 @@ async function poll(id, run) {
     currentJob = job;
     aiProgress.update(job);
     document.querySelector('[data-ai-mode-full]').hidden = !job.ai_full;
-    document.querySelector('[data-stage]').textContent = job.stage;
     expires = job.expires;
     if (!terminalStatus(job.status)) {
+      stage.textContent = job.stage;
       const revision = JSON.stringify(job.ai_progress || {});
       if (Object.keys(job.ai_progress || {}).length && revision !== lastAIRevision) {
         await displayResult(job, run, true);
@@ -168,16 +171,19 @@ async function poll(id, run) {
       return;
     }
     setBusy(false);
-    if (['completed','completed_with_warnings'].includes(job.status) || (displayedJob === id && ['cancelled','failed'].includes(job.status))) {
+    const completed = ['completed','completed_with_warnings'].includes(job.status);
+    if (completed || (displayedJob === id && ['cancelled','failed'].includes(job.status))) {
       const summary = await displayResult(job, run, displayedJob === id);
       if (run !== generation || !summary) return;
       progress.classList.add('progress--done');
-      document.querySelector('[data-stage]').textContent = job.status === 'cancelled' ? 'Проверка отменена; сохранён частичный результат' : job.status === 'completed' ? 'Сравнение завершено' : 'Фрагменты не удалось проверить автоматически — посмотрите их глазами';
-      document.querySelector('[data-ai-status]').textContent = ({not_requested:'Без ИИ-проверки',completed:'ИИ-проверка завершена',partial:'ИИ-проверка частичная; основной результат сохранён',running:'ИИ-проверка продолжается',failed:'ИИ-проверка завершилась ошибкой; основной результат сохранён'})[summary.ai_status] || '';
+      if (completed) stage.textContent = 'Сравнение завершено.';
+      else if (job.status === 'cancelled') stage.textContent = 'Проверка отменена; сохранён частичный результат';
+      else stage.textContent = job.error || 'Ошибка обработки документов';
+      confirmedSummary.hidden = !completed;
       document.querySelector('[data-delete]').hidden = readOnly;
       event('Результат и доступные экспорты готовы');
     } else {
-      document.querySelector('[data-stage]').textContent = job.error || (job.status === 'cancelled' ? 'Сравнение отменено' : 'Задание недоступно');
+      stage.textContent = job.error || (job.status === 'cancelled' ? 'Сравнение отменено' : 'Задание недоступно');
       if (job.error) showError(new Error(job.error));
       event(job.error || job.status);
     }
@@ -185,7 +191,7 @@ async function poll(id, run) {
     if (run !== generation) return;
     setBusy(false);
     showError(error);
-    document.querySelector('[data-stage]').textContent = 'Не удалось получить состояние задания';
+    stage.textContent = 'Не удалось получить состояние задания';
   }
 }
 
@@ -204,8 +210,7 @@ form.addEventListener('submit', async submitEvent => {
   setBusy(true);
   progress.hidden = false;
   progress.classList.remove('progress--done');
-  document.querySelector('[data-stage]').textContent = 'Передача и проверка файлов';
-  document.querySelector('[data-ai-status]').textContent = '';
+  stage.textContent = 'Передача и проверка файлов';
   try {
     if (currentJob) await apiRequest(jobUrl(currentJob.id), {method:'DELETE'}).catch(() => {});
     const body = new FormData();
@@ -225,7 +230,7 @@ form.addEventListener('submit', async submitEvent => {
     if (run !== generation) return;
     setBusy(false);
     showError(error);
-    document.querySelector('[data-stage]').textContent = 'Файлы не приняты';
+    stage.textContent = 'Файлы не приняты';
   }
 });
 
@@ -309,7 +314,7 @@ async function openResult() {
     await poll(id, ++generation);
   } catch (error) {
     showError(error);
-    document.querySelector('[data-stage]').textContent = 'Результат по ссылке недоступен';
+    stage.textContent = 'Результат по ссылке недоступен';
   } finally {
     accessTicket = null;
   }

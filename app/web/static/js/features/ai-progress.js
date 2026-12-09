@@ -13,6 +13,7 @@ export class AIProgress {
     this.sequence = 0;
     this.root = document.querySelector('[data-ai-progress]');
     this.operations = document.querySelector('[data-ai-operations]');
+    this.retryControls = document.querySelector('[data-ai-retry-controls]');
     document.querySelector('[data-ai-details]').addEventListener('click', () => this.details().catch(onError));
     document.querySelector('[data-ai-retry]').addEventListener('click', () => onRetry().catch(onError));
   }
@@ -31,7 +32,10 @@ export class AIProgress {
     const source = metrics.original_unverified ?? reports.original_unverified;
     const resolved = metrics.resolved_ai ?? reports.resolved_ai;
     document.querySelector('[data-ai-resolution]').textContent = source !== undefined ? `Исходных непроверенных областей: ${source}; разрешено ИИ: ${resolved || 0}${metrics.new_unverified ? `; новых: ${metrics.new_unverified}` : ''}${metrics.remaining_unverified !== undefined ? `; осталось: ${metrics.remaining_unverified}` : ''}.` : '';
-    document.querySelector('[data-ai-retry]').hidden = this.readOnly || !['completed','completed_with_warnings','cancelled','failed'].includes(job.status) || (job.status !== 'cancelled' && !Object.values(reports).some(value => value && ['failed','partial'].includes(value.status)));
+    const unfinished = Object.values(reports).some(report => report && (
+      report.planned > report.succeeded || ['failed','partial'].includes(report.status)
+    ));
+    this.retryControls.hidden = this.readOnly || !['completed','completed_with_warnings','cancelled','failed'].includes(job.status) || !unfinished;
   }
 
   /** Показывает состояния отдельных единиц и безопасные категории ошибок. */
@@ -69,6 +73,7 @@ export class AIProgress {
     this.job = null;
     this.sequence += 1;
     this.root.hidden = true;
+    this.retryControls.hidden = true;
     this.operations.hidden = true;
     this.operations.replaceChildren();
   }

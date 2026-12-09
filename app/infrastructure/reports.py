@@ -32,6 +32,7 @@ BLUE = colors.HexColor("#246BDB")
 INK = colors.HexColor("#172846")
 MUTED = colors.HexColor("#587098")
 LINE = colors.HexColor("#D6E3F3")
+REPORT_SCOPE = "В отчёт включены подтверждённые изменения."
 TYPES = {
     "number_modified": "Число",
     "text_modified": "Изменение",
@@ -50,6 +51,20 @@ TYPES = {
     "ambiguous_match": "Соответствие",
     "ai_contradiction": "Противоречие ИИ",
 }
+
+
+def _confirmed_summary(count: int) -> str:
+    """Подставляет число подтверждённых различий из проекции отчёта."""
+    last_digit = count % 10
+    if 11 <= count % 100 <= 14:
+        noun = "подтверждённых различий"
+    elif last_digit == 1:
+        noun = "подтверждённое различие"
+    elif 2 <= last_digit <= 4:
+        noun = "подтверждённых различия"
+    else:
+        noun = "подтверждённых различий"
+    return f"Выявлено {count} {noun}."
 
 
 @cache
@@ -168,10 +183,7 @@ def render_report(report: dict) -> bytes:
         ("Файл 1 (наша версия):", report["old_name"]),
         ("Файл 2 (контрагент):", report["new_name"]),
         ("Режимы анализа:", "\n".join(modes)),
-        (
-            "Итог:",
-            f"Подтверждённых: {stats['total']}; непроверенных областей: {stats['unverified']}; замечаний ИИ: {stats['ai_needs_review']}",
-        ),
+        ("Результаты сравнения", f"{_confirmed_summary(stats['total'])}\n{REPORT_SCOPE}"),
     ]
     info = Table([[paragraph(a), paragraph(b)] for a, b in metadata], colWidths=[150, width - 150])
     info.setStyle(
@@ -188,7 +200,7 @@ def render_report(report: dict) -> bytes:
     )
     story += [info, Spacer(1, 9)]
     active = report["differences"]
-    groups = (
+    groups = [
         (
             "Подтверждённые различия",
             [d for d in active if d["status"] == "confirmed" and not is_unverified(d)],
@@ -197,8 +209,10 @@ def render_report(report: dict) -> bytes:
             "Замечания, требующие проверки",
             [d for d in active if d["status"] != "confirmed" and not is_unverified(d)],
         ),
-        ("Непроверенные области", [d for d in active if is_unverified(d)]),
-    )
+    ]
+    unverified = [d for d in active if is_unverified(d)]
+    if unverified:
+        groups.append(("Непроверенные области", unverified))
     number = 0
     for title, items in groups:
         story.extend([CondPageBreak(100), paragraph(title, section)])
@@ -377,33 +391,14 @@ def _render_review(report: dict) -> bytes:
         p("Наша редакция: " + report["old_name"]),
         p("Редакция контрагента: " + report["new_name"]),
         p("Дата формирования: " + date, small),
-    ]
-    story.append(
-        p(
-            f"Подтверждённых изменений в отчёте: {stats['total']} · В договоре: {stats['content']} · "
-            f"Подписи и печати: {stats['signatures']} · Прочие: {stats['other']}",
-            small,
-        )
-    )
-    if (
-        report.get("unverified_total")
-        or report.get("warnings")
-        or report.get("ai_status") in {"partial", "failed", "running"}
-    ):
-        story.append(
-            p(
-                "Покрытие сравнения неполное. "
-                f"Записей, требующих проверки: {report.get('unverified_total', 0)}; включено в отчёт: {stats['unverified']}. "
-                "Отсутствие различий в отчёте не доказывает тождественность документов.",
-                small,
-            )
-        )
-    story.append(
+        p("Результаты сравнения", section),
+        p(_confirmed_summary(stats["total"]), small),
+        p(REPORT_SCOPE, small),
         p(
             "Страницы: наша редакция / редакция контрагента. Действительность электронной подписи не проверялась.",
             small,
-        )
-    )
+        ),
+    ]
     groups = (
         ("important", "Важные непроверенные отметки"),
         ("content", "Содержание договора"),
