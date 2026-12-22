@@ -11,6 +11,21 @@ from time import monotonic
 from app.domain.models import DocumentError
 
 
+def _comparison_key(kind: str, value: str) -> tuple:
+    """Сравнивает часы с точностью XLSX до миллисекунд, не меняя исходное значение."""
+    if kind == "number":
+        return kind, Decimal(value)
+    if kind in {"time", "datetime"}:
+        day, _, clock = value.rpartition("T")
+        hours, minutes, seconds = clock.split(":")
+        millis = round(Decimal(seconds) * 1000)
+        total = (int(hours) * 60 + int(minutes)) * 60000 + millis
+        if day and total == 0:
+            return "date", day
+        return kind, day, total
+    return kind, value
+
+
 def column_name(number: int) -> str:
     """Возвращает буквенную часть адреса в системе A1."""
     letters = ""
@@ -42,6 +57,11 @@ class Cell:
     def key(self) -> tuple:
         """Значение без форматирования и без преобразования текстовых чисел."""
         return self.type, Decimal(self.value) if self.type == "number" else self.value
+
+    @property
+    def comparison_key(self) -> tuple:
+        """Единый ключ выравнивания и проверки содержимого, включая время и полночь."""
+        return _comparison_key(self.type, self.value)
 
     def public(self) -> dict:
         """Отделяет сохранённый результат от самой формулы."""
@@ -133,20 +153,22 @@ class AlignmentError(Exception):
 def reasons(a: Cell, b: Cell) -> list[str]:
     """Сравнивает все доступные признаки без вычисления формул."""
     changes = []
-    if a.type != b.type:
+    old, new = a.comparison_key, b.comparison_key
+    if old[0] != new[0]:
         return ["Изменился тип ячейки"]
-    if a.key != b.key:
+    if old != new:
         if a.type == "formula":
             changes.append("Изменилась формула")
         elif a.type == "text" and "".join(a.value.split()) == "".join(b.value.split()):
             changes.append("Изменились пробелы или переносы строк")
         else:
             changes.append("Изменилось значение")
-    if a.cache_type and b.cache_type:
-        left = Decimal(a.cache) if a.cache_type == "number" else a.cache
-        right = Decimal(b.cache) if b.cache_type == "number" else b.cache
-        if a.cache_type != b.cache_type or left != right:
-            changes.append("Изменился сохранённый результат")
+    if (
+        a.cache_type
+        and b.cache_type
+        and _comparison_key(a.cache_type, a.cache) != _comparison_key(b.cache_type, b.cache)
+    ):
+        changes.append("Изменился сохранённый результат")
     return changes
 
 
@@ -163,7 +185,7 @@ def _unique(rows, tick):
     index = {}
     for row, cells in rows.items():
         tick()
-        keys = [c.key for c in cells.values() if c.value.strip()]
+        keys = [c.comparison_key for c in cells.values() if c.value.strip()]
         for key in [(v,) for v in keys] + list(pairwise(keys)):
             index[key] = row if key not in index else None
     return index
@@ -180,8 +202,21 @@ def _strongest(votes):
     return dict(sorted((a, b) for a, b in votes if best[0, a][1] == b and best[1, b][1] == a))
 
 
+def _repeated(rows, indices):
+    """Проверяет повторы во всём промежутке, включая несоседние строки."""
+    seen = set()
+    for r in indices:
+        signature = tuple(c.comparison_key for c in rows[r].values())
+        if signature in seen:
+            return True
+        seen.add(signature)
+    return False
+
+
 def _align_rows(left, right, tick):
     """Связывает монотонные опоры и заполняет промежутки с доказанным смещением."""
+    if not left or not right:
+        return {}
     first, second = _unique(left, tick), _unique(right, tick)
     votes = Counter()
     for key, a in first.items():
@@ -193,24 +228,16 @@ def _align_rows(left, right, tick):
         raise AlignmentError("conflicting_rows")
     if not anchors:
         if (
-            left
-            and right
-            and (
-                left.keys() != right.keys()
-                or len(left) > 1
-                and any(
-                    [cell.key for cell in left[r].values()]
-                    != [cell.key for cell in right[r].values()]
-                    for r in left.keys() & right.keys()
-                )
+            left.keys() != right.keys()
+            or len(left) > 1
+            and any(
+                [cell.comparison_key for cell in left[r].values()]
+                != [cell.comparison_key for cell in right[r].values()]
+                for r in left
             )
         ):
             raise AlignmentError("no_row_anchors")
-        if (
-            len(left) > 1
-            and left != right
-            and len({tuple(c.key for c in cells.values()) for cells in left.values()}) < len(left)
-        ):
+        if left != right and (_repeated(left, left) or _repeated(right, right)):
             raise AlignmentError("repeated_rows")
         return {r: r for r in left.keys() & right.keys()}
     result = dict(anchors)
@@ -231,9 +258,8 @@ def _align_rows(left, right, tick):
                 shift = offsets.pop()
                 current = set(new_gap)
                 result.update((r, r + shift) for r in old_gap if r + shift in current)
-                if len(old_gap) != len(new_gap) and any(
-                    tuple(c.key for c in left[x].values()) == tuple(c.key for c in left[y].values())
-                    for x, y in pairwise(old_gap)
+                if len(old_gap) != len(new_gap) and (
+                    _repeated(left, old_gap) or _repeated(right, new_gap)
                 ):
                     raise AlignmentError("ambiguous_gap")
             elif len(old_gap) == len(new_gap):
@@ -248,7 +274,10 @@ def _align_rows(left, right, tick):
         if (
             a not in anchors
             and min(len(left[a]), len(right[b])) > 1
-            and not ({c.key for c in left[a].values()} & {c.key for c in right[b].values()})
+            and not (
+                {c.comparison_key for c in left[a].values()}
+                & {c.comparison_key for c in right[b].values()}
+            )
         ):
             del result[a]
     return dict(sorted(result.items()))
@@ -258,8 +287,78 @@ def _row_keys(cells):
     """Оставляет значения с однозначным положением внутри уже связанной строки."""
     positions = {}
     for col, cell in cells.items():
-        positions[cell.key] = col if cell.key not in positions else None
+        key = cell.comparison_key
+        positions[key] = col if key not in positions else None
     return positions
+
+
+def _header_candidates(left, right, aligned, tick):
+    """Ищет границы блоков с уникальными текстовыми подписями в обеих редакциях."""
+    for i, (a, b) in enumerate(aligned):
+        tick()
+        x, y = left[a], right[b]
+        if min(len(x), len(y)) < 2:
+            continue
+        if i:
+            p, q = aligned[i - 1]
+            if a == p + 1 and b == q + 1 and len(left[p]) >= len(x) and len(right[q]) >= len(y):
+                continue
+        old, new = _row_keys(x), _row_keys(y)
+        labels = {
+            c: new[key]
+            for key, c in old.items()
+            if c and new.get(key) and key[0] == "text" and key[1].strip()
+        }
+        if len(labels) >= 2:
+            yield i, labels
+    yield len(aligned), {}
+
+
+def _header_columns(left, right, rows, votes, tick):
+    """Проверяет подписи по заполнению и независимым опорам внутри всего блока."""
+    aligned = list(rows.items())
+    columns, inverse = {}, {}
+    leaders = _strongest(votes)
+    candidates = _header_candidates(left, right, aligned, tick)
+    for (i, labels), (end, _) in pairwise(candidates):
+        x = left[aligned[i][0]]
+        # Отличаем подписи от строки данных по началу блока, смене типов и полям,
+        # независимо связывающим следующие записи. Пустое поле не даёт опоры.
+        supported = set()
+        stable = typed = False
+        for index in range(i + 1, end):
+            tick()
+            r, s = aligned[index]
+            u, v = left[r], right[s]
+            for c, cell in u.items():
+                k = labels.get(c)
+                if k not in v:
+                    continue
+                supported.add(c)
+                typed |= cell.type != "text" and v[k].type != "text"
+                stable |= (
+                    cell.comparison_key == v[k].comparison_key
+                    and cell.comparison_key != x[c].comparison_key
+                    and votes[c, k] > 1
+                )
+        if len(supported) < 2:
+            continue
+        ordered = all(k < m for k, m in pairwise(labels.values()))
+        if not (stable or typed):
+            # У двух текстовых колонок без идентификатора перестановку данных
+            # нельзя отличить от правки самих подписей по числу совпадений.
+            targets = {labels[c] for c in supported}
+            if ordered and any(
+                leaders.get(c) in targets and leaders[c] != labels[c] for c in supported
+            ):
+                raise AlignmentError("ambiguous_headers")
+            continue
+        for c in supported:
+            k = labels[c]
+            if columns.get(c, k) != k or inverse.get(k, c) != c:
+                raise AlignmentError("conflicting_headers")
+            columns[c], inverse[k] = k, c
+    return columns
 
 
 def _align_columns(left, right, rows, tick):
@@ -276,7 +375,17 @@ def _align_columns(left, right, rows, tick):
             old_columns[col].add(a)
         for col in right[b]:
             new_columns[col].add(a)
-    columns = _strongest({pair: n for pair, n in votes.items() if n >= 2 or pair[0] == pair[1]})
+    columns = _header_columns(left, right, rows, votes, tick)
+    reserved = set(columns.values())
+    columns.update(
+        _strongest(
+            {
+                (c, k): n
+                for (c, k), n in votes.items()
+                if c not in columns and k not in reserved and (n >= 2 or c == k)
+            }
+        )
+    )
     used = set(columns.values())
     for col in sorted(old_columns.keys() & new_columns.keys()):
         if col in columns or col in used:
@@ -289,7 +398,7 @@ def _align_columns(left, right, rows, tick):
             start == min(new)
             and col - 1 in left[start]
             and col - 1 in right[rows[start]]
-            and left[start][col - 1].key == right[rows[start]][col - 1].key
+            and left[start][col - 1].comparison_key == right[rows[start]][col - 1].comparison_key
         )
         if old & new and (
             header or votes[col, col] or 2 * len(old & new) >= max(len(old), len(new))
@@ -310,11 +419,12 @@ def align_sheet(left, right, tick):
         local = {c: cols[c] for c in x if c in cols and cols[c] in y}
         old, new = _row_keys(x), _row_keys(y)
         occupied = set(local.values())
+        supported = bool(local)
         for key, c in old.items():
             k = new.get(key)
             if not c or not k or c in local or k in occupied:
                 continue
-            if len(x) == len(y) == 1 or c == k or (local and c not in cols and k not in linked):
+            if len(x) == len(y) == 1 or c == k or (supported and c not in cols and k not in linked):
                 local[c] = k
                 occupied.add(k)
         pairs.update((x[c].address, y[k].address) for c, k in local.items())

@@ -6,8 +6,8 @@ import io
 import posixpath
 import stat
 from bisect import bisect_left, bisect_right, insort
-from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import ROUND_FLOOR, Decimal, InvalidOperation
 from heapq import heappop, heappush
 from urllib.parse import unquote
 from zipfile import BadZipFile, ZipFile
@@ -271,13 +271,17 @@ def _styles(package):
 
 def _date(value, fmt, mac):
     """Переводит серийное число без округления до секунд, сохраняя особый день Excel."""
-    days = int(value // 1)
+    days = int(value.to_integral_value(rounding=ROUND_FLOOR))
     seconds = (value - days) * 86400
-    time = f"{int(seconds // 3600):02}:{int(seconds // 60 % 60):02}:{int(seconds % 60):02}"
+    # У серийного числа непосредственно перед полуночью округление может сменить сутки.
+    if round(seconds * 1000) == 86400000:
+        days += 1
+        seconds = Decimal(0)
+    clock = f"{int(seconds // 3600):02}:{int(seconds // 60 % 60):02}:{int(seconds % 60):02}"
     if seconds % 1:
-        time += format(seconds % 1, "f")[1:].rstrip("0")
+        clock += format(seconds % 1, "f")[1:].rstrip("0")
     if 0 <= value < 1 and not any(letter in fmt.lower() for letter in "dy"):
-        return "time", time
+        return "time", clock
     day = (
         "1900-02-29"
         if not mac and days == 60
@@ -286,7 +290,22 @@ def _date(value, fmt, mac):
             + timedelta(days=days - int(not mac and days > 60))
         ).isoformat()
     )
-    return ("datetime", day + "T" + time) if seconds else ("date", day)
+    return ("datetime", day + "T" + clock) if seconds else ("date", day)
+
+
+def _iso_date(raw):
+    """Разбирает тип d, приводя явный часовой пояс к UTC без локального времени сервера."""
+    if ":" not in raw:
+        return "date", date.fromisoformat(raw).isoformat()
+    if "T" in raw[1:] or " " in raw:
+        stamp = datetime.fromisoformat(raw)
+        if stamp.tzinfo:
+            stamp = stamp.astimezone(UTC).replace(tzinfo=None)
+        return "datetime", stamp.isoformat()
+    clock = time.fromisoformat(raw)
+    if clock.tzinfo:
+        clock = datetime.combine(date(1970, 1, 1), clock).astimezone(UTC).time()
+    return "time", clock.isoformat()
 
 
 def _value(node, strings, fmt, mac):
@@ -308,7 +327,7 @@ def _value(node, strings, fmt, mac):
     if kind == "e":
         return "error", raw
     if kind == "d":
-        return "datetime" if "T" in raw else "time" if ":" in raw else "date", raw
+        return _iso_date(raw)
     require(kind == "n" and len(raw) <= 128 and Decimal(raw).is_finite())
     return _date(Decimal(raw), fmt, mac) if fmt else ("number", raw)
 

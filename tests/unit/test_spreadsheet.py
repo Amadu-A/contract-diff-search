@@ -84,3 +84,75 @@ def test_repeated_values_and_intervals():
     assert compare_sheets(a, replace(b, cells=dict(reversed(list(b.cells.items()))))) == r
     assert not compare_sheets(a, a).differences
     assert not compare_sheets(sheet(("Title", None)), sheet((None, "Title"))).differences
+
+
+def test_conflicting_headers():
+    """Запрещает навязывать двум таблицам с разным порядком полей одно соответствие."""
+    a = sheet(
+        ("Номер", "Тон", "Вес"),
+        ("X", "алый", "пуд"),
+        ("Y", "синий", "грамм"),
+        (),
+        ("Заказ", "Модель", "Тираж"),
+        ("Z", "малая", "сто"),
+        ("T", "большая", "пять"),
+    )
+    b = sheet(
+        ("Номер", "Тон", "Вес"),
+        ("X", "алый", "пуд"),
+        ("Y", "синий", "грамм"),
+        (),
+        ("Заказ", "Тираж", "Модель"),
+        ("Z", "сто", "малая"),
+        ("T", "пять", "большая"),
+    )
+    for source, target in ((a, b), (b, a)):
+        result = compare_sheets(source, target)
+        assert (result.mode, result.reason) == ("coordinate", "conflicting_headers")
+        changed = {f"{c}{r}" for c in "BC" for r in range(5, 8)}
+        assert {(d.old.address, d.new.address) for d in result.differences} == {
+            (k, k) for k in changed
+        }
+
+
+def test_ambiguous_text_without_identifier():
+    """Без независимых опор конфликт порядка и текста не скрывает правки данных."""
+    a = sheet(("Канал", "Выход"), ("тепло", "свет"), ("земля", "небо"), ("град", "дождь"))
+    b = sheet(("Канал", "Выход"), ("свет", "тепло"), ("небо", "земля"), ("дождь", "град"))
+    for source, target in ((a, b), (b, a)):
+        result = compare_sheets(source, target)
+        assert result.mode == "coordinate"
+        assert len(result.differences) == 6
+        assert all(d.old.row > 1 and d.old.address == d.new.address for d in result.differences)
+
+
+def test_no_headings():
+    """Проверяет перенос данных без заголовков, когда первая запись состоит из чисел."""
+    cells = [Cell(i, j, "number", str(i * 100 + j)) for i in range(4, 9) for j in range(3, 6)]
+    moved = [replace(c, col=8 - c.col) for c in cells]
+    a = Sheet("Отсчёты", cells={c.address: c for c in cells})
+    b = Sheet("Отсчёты", cells={c.address: c for c in moved})
+    for source, target in ((a, b), (b, a)):
+        result = compare_sheets(source, target)
+        assert result.mode == "aligned" and not result.differences
+        assert result.columns == {3: 5, 4: 4, 5: 3}
+        assert len(result.equal_pairs) == len(cells)
+
+
+def test_sparse_fields_under_header():
+    """Вставка не меняет связь поля, первые записи которого ещё не заполнены."""
+    a = sheet(("Объект", "Вместимость"), ("Луг",), ("Бор",), ("Лес",), ("Вяз", "сорок"))
+    b = sheet(
+        ("Объект", "Цвет", "Вместимость"),
+        ("Луг",),
+        ("Бор",),
+        ("Лес",),
+        ("Вяз", "серый", "двадцать"),
+    )
+    for source, target, step in ((a, b, 1), (b, a, -1)):
+        result = compare_sheets(source, target)
+        assert result.mode == "aligned"
+        assert ("B1", "C1")[::step] in result.equal_pairs
+        assert {(d.old and d.old.address, d.new and d.new.address) for d in result.differences} == {
+            pair[::step] for pair in [(None, "B1"), (None, "B5"), ("B5", "C5")]
+        }

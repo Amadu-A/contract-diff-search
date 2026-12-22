@@ -788,3 +788,76 @@ def test_excel_queue_routing(settings, monkeypatch):
     assert all(q.durable for q in celery.conf.task_queues)
     with pytest.raises(ValueError):
         make_celery(settings.model_copy(update={"excel_queue_name": settings.queue_name}))
+
+
+@pytest.mark.real
+@pytest.mark.parametrize(
+    ("case", "mode", "unchanged", "changed"),
+    [
+        (
+            1,
+            "aligned",
+            [(k, k) for k in ("A1", "B1", "C1", "A2", "A3", "A4")],
+            [(k, k) for k in ("B2", "B3", "B4", "C2", "C3", "C4")],
+        ),
+        (
+            2,
+            "aligned",
+            [("A1", "A1"), ("B1", "C1"), ("A2", "A2"), ("A3", "A3")],
+            [("B2", "C2"), ("B3", "C3"), (None, "B1"), (None, "B2"), (None, "B3")],
+        ),
+        (3, "aligned", [(k, k) for k in ("A1", "B1", "A2", "B2")], []),
+        (4, "coordinate", [("A3", "A3")], [("A1", "A1"), ("A2", "A2")]),
+        (5, "coordinate", [("A3", "A3")], [("A1", "A1"), ("A2", "A2")]),
+    ],
+)
+def test_independent_review_cases(excel, settings, case, mode, unchanged, changed):
+    """Сверяет сценарии README в обоих направлениях, не используя исходные ошибочные отчёты."""
+    from app.domain.spreadsheet import compare_sheets
+
+    folder = SAMPLES / "excel-review-cases" / str(case)
+    files = [folder / "old.xlsx", folder / "new.xlsx"]
+    (a,), (b,) = read_pair(files, settings)
+    source, target = [load_workbook(p).active for p in files]
+    client, service, _ = excel
+
+    def side(tab, address):
+        """Берёт тип и содержимое непосредственно из независимого читателя."""
+        if address:
+            c = tab[address]
+            return address, {"s": "text", "n": "number"}[c.data_type], str(c.value)
+        return None
+
+    def fact(cell):
+        """Оставляет все сравниваемые поля одной стороны HTTP-записи."""
+        return (cell["address"], cell["type"], cell["value"]) if cell else None
+
+    for order in (1, -1):
+        left, right = (a, b)[::order]
+        old, new = (source, target)[::order]
+        result = compare_sheets(left, right)
+        assert result.mode == mode
+        assert Counter(result.equal_pairs) == Counter(pair[::order] for pair in unchanged)
+        for x, y in result.equal_pairs:
+            assert old[x].value == new[y].value
+            assert left.cells[x].comparison_key == right.cells[y].comparison_key
+        expected = Counter()
+        for pair in changed:
+            x, y = pair[::order]
+            kind = "changed" if x and y else "added" if y else "removed"
+            expected[kind, side(old, x), side(new, y)] += 1
+        response = submit(client, files[::order])
+        assert response.status_code == 202
+        job_id = response.json()["id"]
+        service.process(job_id)
+        url = ROUTE + "/" + job_id
+        summary = client.get(url + "/result").raise_for_status().json()
+        assert summary["sheets"][0]["mode"] == mode
+        assert summary["statistics"]["total"] == len(changed)
+        assert summary["statistics"]["equal"] == len(unchanged)
+        actual = collect(client, url)["sheets"][0]["differences"]
+        assert Counter((d["kind"], fact(d["old"]), fact(d["new"])) for d in actual) == expected
+        report = client.get(url + "/report").raise_for_status().content
+        pages = PdfReader(io.BytesIO(report)).pages
+        assert ("Сравнение по адресам ячеек" in pages[0].extract_text()) == (mode == "coordinate")
+        assert client.delete(url).status_code == 204

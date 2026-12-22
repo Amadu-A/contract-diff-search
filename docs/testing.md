@@ -296,7 +296,7 @@ split/merge; реальные замены должны сохраниться. 
 `examples/excel/` запустите из корня проекта следующие команды.
 
 ```bash
-uv run --frozen pytest -q -s --real-documents tests/integration/test_excel.py tests/unit/test_spreadsheet.py
+uv run --frozen pytest -q -s --real-documents tests/integration/test_excel.py tests/integration/test_excel_regression.py tests/unit/test_spreadsheet.py
 uv run --frozen pytest -q --real-documents tests/browser/test_ui.py -k excel
 uv run --frozen python scripts/check_excel_matrix.py .cache/excel-actual.json
 uv run --frozen python scripts/check_excel_matrix.py .cache/excel/domain.json
@@ -310,3 +310,12 @@ uv run --frozen pytest -q --real-documents -m external tests/integration/test_wo
 именами, обработчик получает UUID, проверка выполняется снаружи контейнера.
 Просмотрите .cache/excel/timing.json, снимки, PDF и книгу с примечаниями.
 Файлы из .cache содержат исходные данные и не предназначены для публикации.
+
+Для пяти пар независимой проверки нужны локальные папки 1–5 в
+`examples/excel/excel-review-cases/` с файлами `old.xlsx` и `new.xlsx`.
+Их можно прогнать отдельно командой
+`uv run --frozen pytest -q --real-documents tests/integration/test_excel.py -k independent_review_cases`.
+Исходные actual.json и report.pdf показывают старые ошибки. Тест сверяет адреса
+по README, значения читает из книг независимо и проверяет оба направления,
+включая совпадения, режим листа и выдачу HTTP. Синтетические проверки из
+`test_excel_regression.py` работают без каталога примеров.
