@@ -53,6 +53,7 @@ def build_service(settings: Settings) -> ComparisonService:
     from app.infrastructure.verifier import SharedVlmVerifier
     from app.infrastructure.visual_compare import ImageComparer
     from app.infrastructure.word import LibreOffice
+    from app.infrastructure.workbook import WorkbookProcessor
 
     storage = FileStorage(settings)
     repository = SqliteJobRepository(settings.data_dir.resolve() / "jobs.sqlite3")
@@ -86,4 +87,5 @@ def build_service(settings: Settings) -> ComparisonService:
             queue_wait=settings.queue_wait_seconds,
         ),
         ImageComparer(),
+        WorkbookProcessor(settings),
     )

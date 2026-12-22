@@ -50,7 +50,12 @@ def test_compose_defaults_to_four_single_job_workers(tmp_path):
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
-    worker = json.loads(completed.stdout)["services"]["worker"]
+    workers = json.loads(completed.stdout)["services"]
+    excel = workers["worker-excel"]
+    assert excel["environment"]["EXCEL_WORKER_CONCURRENCY"] == "2"
+    assert excel["command"] == ["python", "-m", "app.worker", "excel"]
+    assert excel["healthcheck"]["test"][-1] == "excel"
+    worker = workers["worker"]
     assert worker["scale"] == 4
     assert worker["environment"]["WORKER_CONCURRENCY"] == "1"
     assert worker["environment"]["VLM_CONCURRENCY"] == "1"

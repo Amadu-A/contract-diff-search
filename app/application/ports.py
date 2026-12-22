@@ -14,6 +14,42 @@ from app.domain.models import (
     ExportArtifact,
     ReviewUnit,
 )
+from app.domain.spreadsheet import SpreadsheetResult
+
+
+class SpreadsheetProcessor(Protocol):
+    """Формирует проекции книг и читает подготовленный разреженный индекс."""
+
+    def process(
+        self, job: ComparisonJob, directory: Path, checkpoint: Callable[[str], None]
+    ) -> SpreadsheetResult:
+        """Сравнивает книги и атомарно подготавливает выгрузки."""
+
+    def preview(
+        self,
+        directory: Path,
+        sheet_id: str,
+        side: str,
+        row_start: int,
+        row_count: int,
+        col_start: int,
+        col_count: int,
+    ) -> dict:
+        """Выбирает ограниченное окно без чтения оригинала."""
+
+    def items(
+        self,
+        directory: Path,
+        *,
+        sheet_id: str = "",
+        kind: str = "",
+        q: str = "",
+        offset: int = 0,
+        limit: int = 200,
+        side: str = "",
+        item_id: str = "",
+    ) -> dict:
+        """Возвращает события либо результаты поиска в ячейках."""
 
 
 class JobRepository(Protocol):
@@ -85,7 +121,7 @@ class JobStorage(Protocol):
         """Удаляет исключительно каталог данного задания."""
         ...
 
-    def write_result(self, job_id: str, result: ComparisonResult) -> None:
+    def write_result(self, job_id: str, result: ComparisonResult | SpreadsheetResult) -> None:
         """Атомарно сохраняет результат вне SQLite и журналов."""
         ...
 
@@ -97,7 +133,7 @@ class JobStorage(Protocol):
         """Проверяет наличие checkpoint базового сравнения."""
         ...
 
-    def restore_result(self, job_id: str) -> ComparisonResult:
+    def restore_result(self, job_id: str) -> ComparisonResult | SpreadsheetResult:
         """Восстанавливает типизированный результат из доверенного временного хранилища."""
         ...
 
@@ -109,7 +145,7 @@ class JobStorage(Protocol):
 class TaskPublisher(Protocol):
     """Долговечная доставка идентификатора; документы через брокер не передаются."""
 
-    def publish(self, job_id: str) -> None:
+    def publish(self, job_id: str, *, spreadsheet: bool = False) -> None:
         """Публикует одну идемпотентную задачу либо сообщает об отказе брокера."""
         ...
 

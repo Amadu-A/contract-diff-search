@@ -2,7 +2,7 @@
 /** Чистые правила валидации файлов и переходов состояния для UI и unit-тестов. */
 export function fileError(file, maxMb) {
   if (!file) return 'Выберите файл';
-  if (!/\.(doc|docx|pdf)$/i.test(file.name)) return 'Поддерживаются DOC, DOCX и PDF';
+  if (!/\.(doc|docx|pdf|xlsx)$/i.test(file.name)) return 'Поддерживаются DOC, DOCX, PDF и XLSX';
   if (file.size <= 0) return 'Файл пуст';
   if (file.size > maxMb * 1024 * 1024) return `Файл больше ${maxMb} МБ`;
   return '';

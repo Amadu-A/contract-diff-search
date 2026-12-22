@@ -374,6 +374,7 @@ class ComparisonJob:
     ai_full: bool = False
     ai_unverified: bool = False
     ai_progress: dict = field(default_factory=dict)
+    comparison_type: str = "document"
     resume_ai: bool = False
     integration_client: str = ""
     idempotency_key: str = ""

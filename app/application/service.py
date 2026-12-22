@@ -21,6 +21,7 @@ from app.application.ports import (
     Exporter,
     JobRepository,
     JobStorage,
+    SpreadsheetProcessor,
     TaskPublisher,
     Verifier,
     VisualComparator,
@@ -72,10 +73,12 @@ class ComparisonService:
         verifier: Verifier,
         limits: Limits,
         visual_comparator: VisualComparator | None = None,
+        spreadsheet: SpreadsheetProcessor | None = None,
     ):
         """Получает готовые адаптеры из composition root; сам их не конструирует."""
         self.repository, self.storage, self.publisher = repository, storage, publisher
         self.visual_comparator = visual_comparator
+        self.spreadsheet = spreadsheet
         self.extractor, self.exporter, self.verifier, self.limits = (
             extractor,
             exporter,
@@ -101,6 +104,11 @@ class ComparisonService:
     ) -> ComparisonJob:
         """Резервирует квоту, сохраняет документы и публикует долговечную задачу."""
         now, job_id = time.time(), str(uuid4())
+        excel = [Path(name).suffix.lower() == ".xlsx" for name in (old_name, new_name)]
+        if any(excel) and not all(excel):
+            raise DocumentError("Для сравнения Excel выберите два файла XLSX")
+        if all(excel):
+            use_ai = ai_full = ai_unverified = False
         full = use_ai if ai_full is None and not ai_unverified else bool(ai_full)
         job = ComparisonJob(
             job_id,
@@ -113,6 +121,7 @@ class ComparisonService:
             full or ai_unverified,
             Path(old_name.replace("\\", "/")).name[:240],
             Path(new_name.replace("\\", "/")).name[:240],
+            comparison_type="spreadsheet" if all(excel) else "document",
             ai_full=full,
             ai_unverified=ai_unverified,
             integration_client=integration_client,
@@ -141,7 +150,10 @@ class ComparisonService:
         try:
             self.storage.save_upload(job_id, "old", job.old_name, old_stream)
             self.storage.save_upload(job_id, "new", job.new_name, new_stream)
-            self.publisher.publish(job_id)
+            if job.comparison_type == "spreadsheet":
+                self.publisher.publish(job_id, spreadsheet=True)
+            else:
+                self.publisher.publish(job_id)
             return job
         except Exception as exc:
             self.storage.delete(job_id)
@@ -209,7 +221,8 @@ class ComparisonService:
         """Выдаёт результат только завершённого задания его владельцу."""
         job = self.owned_job(job_id, capability, viewer=viewer)
         if job.status not in {JobStatus.COMPLETED, JobStatus.WARNINGS} and not (
-            job.status
+            job.comparison_type == "document"
+            and job.status
             in {JobStatus.PROCESSING, JobStatus.CANCELLED, JobStatus.FAILED, JobStatus.QUEUED}
             and self.storage.has_result(job_id)
         ):
@@ -369,7 +382,9 @@ class ComparisonService:
             self.repository.update(job_id, ai_progress=public_progress(current.ai_review))
 
         try:
-            if job.resume_ai and self.storage.has_result(job_id):
+            if job.comparison_type == "spreadsheet":
+                result = self.spreadsheet.process(job, directory, checkpoint)
+            elif job.resume_ai and self.storage.has_result(job_id):
                 result = self.storage.restore_result(job_id)
                 result.warnings = [w for w in result.warnings if not w.startswith("ИИ-проверка")]
             else:
@@ -401,7 +416,7 @@ class ComparisonService:
                 checkpoint("Сохранение базового результата и экспорта")
                 result.exports = self.exporter.export(result, directory, checkpoint)
                 self.storage.write_result(job_id, result)
-            if job.use_ai:
+            if job.use_ai and job.comparison_type == "document":
                 result.ai_status = "running"
                 result.exports_current = False
                 checkpoint("Планирование ИИ-проверки")
@@ -449,8 +464,11 @@ class ComparisonService:
                 result.exports = self.exporter.export(result, directory, checkpoint)
                 result.exports_current = True
             checkpoint("Сохранение результата")
-            persist(result)
-            warning = bool(
+            if job.comparison_type == "spreadsheet":
+                self.storage.write_result(job_id, result)
+            else:
+                persist(result)
+            warning = job.comparison_type == "document" and bool(
                 result.warnings
                 or result.ai_status in {"failed", "partial"}
                 or any(

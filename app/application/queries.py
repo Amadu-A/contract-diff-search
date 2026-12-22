@@ -64,19 +64,26 @@ def integration_status(job, data: dict | None) -> dict:
     """Проецирует текущие счётчики для внешнего клиента без содержимого документов и предварительного TTL."""
     ready = job.status in {JobStatus.COMPLETED, JobStatus.WARNINGS} and data is not None
     return {
+        "comparison_type": job.comparison_type,
         "job_id": job.id,
         "status": job.status,
         "stage": "completed" if ready else job.stage,
         "ai_full": bool(job.ai_full),
         "ai_unverified": bool(job.ai_unverified),
         "result_ready": ready,
-        "ai": {
+        "ai": {}
+        if job.comparison_type == "spreadsheet"
+        else {
             mode: job.ai_progress.get(
                 mode, {"status": "queued" if getattr(job, "ai_" + mode) else "not_requested"}
             )
             for mode in ("full", "unverified")
         },
-        "statistics": statistics([Difference(**d) for d in data["differences"]]) if data else None,
+        "statistics": data["statistics"]
+        if data and job.comparison_type == "spreadsheet"
+        else statistics([Difference(**d) for d in data["differences"]])
+        if data
+        else None,
         "expires_at": datetime.fromtimestamp(job.expires, UTC) if job.status in TERMINAL else None,
         "error_code": "processing_failed"
         if job.status == JobStatus.FAILED
@@ -88,6 +95,8 @@ def integration_status(job, data: dict | None) -> dict:
 
 def summary(data: dict) -> dict:
     """Убирает файловые пути и тяжёлые слова; статистика следует единому доменному правилу."""
+    if data.get("comparison_type") == "spreadsheet":
+        return data
     documents = {
         side: {k: data[side][k] for k in ("name", "format", "pages", "signed", "visual_only")}
         for side in ("old", "new")

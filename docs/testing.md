@@ -286,3 +286,27 @@ Remove-Item Env:SHARED_VLM_BASE_URL
 split/merge; реальные замены должны сохраниться. Прямая пара изображений
 по-прежнему снимает ложный OCR-артефакт. Распознанные разные номера пунктов
 не используются как визуальная опора для удаления различия.
+
+
+## Сравнение Excel
+
+Стандартный тестовый образ запускает синтетические проверки, включая независимые
+журналы правок и открытие результата по ссылке. В рабочий образ не копируются
+тесты, scripts, examples и renders. После подготовки локальной пары и матрицы в
+`examples/excel/` запустите из корня проекта следующие команды.
+
+```bash
+uv run --frozen pytest -q -s --real-documents tests/integration/test_excel.py tests/unit/test_spreadsheet.py
+uv run --frozen pytest -q --real-documents tests/browser/test_ui.py -k excel
+uv run --frozen python scripts/check_excel_matrix.py .cache/excel-actual.json
+uv run --frozen python scripts/check_excel_matrix.py .cache/excel/domain.json
+docker build --target runtime -t contract-diff-runtime:excel .
+uv run --frozen pytest -q --real-documents -m external tests/integration/test_worker_runtime.py tests/integration/test_broker_bootstrap.py
+```
+
+Две проверки worker используют одноразовый RabbitMQ без сети. Сначала должен
+быть собран тестовый образ командой `bash scripts/test.sh`. Для измерения пика
+памяти нужен cgroup v2. HTTP-клиент отправляет только два файла со случайными
+именами, обработчик получает UUID, проверка выполняется снаружи контейнера.
+Просмотрите .cache/excel/timing.json, снимки, PDF и книгу с примечаниями.
+Файлы из .cache содержат исходные данные и не предназначены для публикации.

@@ -17,6 +17,8 @@ from pydantic import TypeAdapter
 from pypdf import PdfReader
 
 from app.domain.models import ComparisonResult, DocumentError
+from app.domain.spreadsheet import SpreadsheetResult
+from app.infrastructure.xlsx import validate_xlsx
 from app.settings import Settings
 
 
@@ -92,8 +94,8 @@ class FileStorage:
     def save_upload(self, job_id: str, side: str, name: str, stream: BinaryIO) -> str:
         """Копирует потоком с лимитом и проверяет формат до публикации задачи."""
         extension = Path(name).suffix.lower()
-        if extension not in {".doc", ".docx", ".pdf"} or side not in {"old", "new"}:
-            raise DocumentError("Допустимы только DOC, DOCX и PDF")
+        if extension not in {".doc", ".docx", ".pdf", ".xlsx"} or side not in {"old", "new"}:
+            raise DocumentError("Допустимы только DOC, DOCX, PDF и XLSX")
         directory = self.directory(job_id)
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         path, size = directory / f"{side}{extension}", 0
@@ -109,7 +111,9 @@ class FileStorage:
                 output.write(chunk)
         with path.open("rb") as source:
             magic = source.read(16)
-        if extension == ".docx" and magic.startswith(b"PK"):
+        if extension == ".xlsx" and magic.startswith(b"PK"):
+            validate_xlsx(path, self.settings)
+        elif extension == ".docx" and magic.startswith(b"PK"):
             validate_docx(path, self.settings)
         elif extension == ".pdf" and magic.startswith(b"%PDF-"):
             try:
@@ -146,7 +150,7 @@ class FileStorage:
         if path.exists():
             shutil.rmtree(path)
 
-    def write_result(self, job_id: str, result: ComparisonResult) -> None:
+    def write_result(self, job_id: str, result: ComparisonResult | SpreadsheetResult) -> None:
         """Публикует JSON атомарным переименованием, исключая частичный ответ API."""
         path = self.directory(job_id)
         temporary = path / "result.tmp"
@@ -175,9 +179,11 @@ class FileStorage:
         """Проверяет наличие атомарного checkpoint базового сравнения."""
         return (self.directory(job_id) / "result.json").is_file()
 
-    def restore_result(self, job_id: str) -> ComparisonResult:
+    def restore_result(self, job_id: str) -> ComparisonResult | SpreadsheetResult:
         """Восстанавливает типизированный checkpoint без повторного чтения/OCR оригиналов."""
         data = self.read_result(job_id)
+        if data.get("comparison_type") == "spreadsheet":
+            return TypeAdapter(SpreadsheetResult).validate_python(data)
         exclusions = data.get("comparison_exclusions", [])
         if exclusions and isinstance(exclusions[0], str):
             # Старые сохранённые результаты содержали один плоский список эквивалентных значений.

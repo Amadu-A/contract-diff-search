@@ -1,0 +1,45 @@
+<!-- app/web/templates/components/workbook.html -->
+<section class="books" data-books hidden aria-label="Сравнение Excel">
+  <header class="review-summary">
+    <div class="review-summary__counts" aria-live="polite" data-book-stats></div>
+    <div class="review-summary__actions">
+      <a class="button" data-notes aria-disabled="true">Excel с примечаниями</a>
+      <a class="button button--primary" data-book-report aria-disabled="true">⤓　Скачать отчёт PDF</a>
+    </div>
+    <small data-notes-error role="status" hidden></small>
+  </header>
+  <div class="books__workspace">
+    <aside class="book-list">
+      <header>Различия <span data-book-total>0</span></header>
+      <div class="book-list__filters" hidden>
+        <select data-book-sheet aria-label="Фильтр по листу"></select>
+        <select data-book-kind aria-label="Вид изменения"></select>
+        <input data-book-query type="search" maxlength="120" placeholder="Поиск по различиям　⌕" aria-label="Поиск по различиям">
+      </div>
+      <div data-book-items></div>
+      <footer hidden><button data-book-prev aria-label="Предыдущее различие">‹</button><span data-book-position></span><button data-book-next aria-label="Следующее различие">›</button></footer>
+    </aside>
+    {% for side,title in [('old','Было'),('new','Стало')] %}
+    <section class="book" data-book="{{ side }}" aria-label="{{ title }}">
+      <header><strong>{{ title }}</strong><span data-book-name></span><small data-book-count></small></header>
+      <div class="book__tools">
+        <button data-address title="Открыть значение полностью" hidden></button>
+        <em hidden>fx</em><button data-value title="Открыть значение полностью" hidden></button>
+        <button data-less aria-label="Уменьшить таблицу">−</button>
+        <select data-scale aria-label="Масштаб таблицы">{% for k in [60,75,90,100,125,150,200] %}<option value="{{ k }}" {{ 'selected' if k==100 }}>{{ k }}%</option>{% endfor %}</select>
+        <button data-more aria-label="Увеличить таблицу">+</button>
+        <button data-find title="Поиск по листу" aria-label="Поиск по листу"><span>Поиск по листу　</span>⌕</button>
+      </div>
+      <div class="book__search" hidden><input type="search" maxlength="120" placeholder="Найти в ячейках" aria-label="Найти в ячейках"><button>Найти</button><small></small></div>
+      <small data-book-mode hidden></small>
+      <div class="book__scroll" tabindex="0" aria-label="Ячейки листа"><div class="book__size"><div class="book__window"></div></div></div>
+      <footer><label title="Все листы">☰<select data-sheet-picker aria-label="Все листы"></select></label>
+        <button data-left aria-label="Прокрутить вкладки влево">‹</button><button data-right aria-label="Прокрутить вкладки вправо">›</button>
+        <div data-tabs></div>
+      </footer>
+    </section>
+    {% endfor %}
+    <button class="workspace__link" type="button" data-book-sync aria-label="Синхронизация таблиц" aria-pressed="true" title="Связанные переходы">↔</button>
+  </div>
+  <dialog class="dialog" data-cell-dialog><h2></h2><pre></pre><form method="dialog"><button class="button button--primary">Закрыть</button></form></dialog>
+</section>

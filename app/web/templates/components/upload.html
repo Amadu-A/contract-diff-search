@@ -6,13 +6,13 @@
   <div class="upload__body">
     <div class="upload__file" data-file-info>
 
-      <div class="upload__metadata"><strong data-file-name>Файл не выбран</strong><small data-file-meta>DOC · DOCX · PDF, до {{ max_file_mb }} МБ</small></div>
+      <div class="upload__metadata"><strong data-file-name>Файл не выбран</strong><small data-file-meta>DOC · DOCX · PDF · XLSX, до {{ max_file_mb }} МБ</small></div>
       <button class="button button--icon" type="button" data-remove-file aria-label="Удалить файл: {{ title }}" hidden>×</button>
     </div>
     <label class="upload__drop" data-drop>
       <span class="upload__cloud" aria-hidden="true">{{ icon('upload') }}</span>
-      <span>Перетащите файл сюда<br><small>или нажмите для выбора</small></span>
-      <input class="upload__input" type="file" name="{{ side }}" accept=".doc,.docx,.pdf" data-file-input aria-label="{{ title }}">
+      <span class="upload__replace" hidden>Заменить файл</span><span class="upload__choose">Перетащите файл сюда<br><small>или нажмите для выбора</small></span>
+      <input class="upload__input" type="file" name="{{ side }}" accept=".doc,.docx,.pdf,.xlsx" data-file-input aria-label="{{ title }}">
     </label>
   </div>
   <p class="upload__error" data-file-error role="alert" hidden></p>

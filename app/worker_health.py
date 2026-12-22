@@ -1,6 +1,7 @@
 # app/worker_health.py
 """Лёгкая адресная проверка Celery без импорта PDF/OCR/NumPy и чужих worker."""
 
+import sys
 from socket import gethostname
 
 from app.infrastructure.queue import make_celery
@@ -12,7 +13,8 @@ def main() -> int:
     """Требует pong от worker именно текущего контейнера и ограничивает ожидание."""
     settings = Settings()
     configure_native_threads(settings)
-    name = f"celery@{gethostname()}"
+    prefix = "excel" if sys.argv[1:] == ["excel"] else "celery"
+    name = f"{prefix}@{gethostname()}"
     try:
         client = make_celery(settings)
         replies = client.control.ping(

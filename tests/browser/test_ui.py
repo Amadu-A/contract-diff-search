@@ -7,6 +7,7 @@
 
 import hashlib
 import json
+import re
 import shutil
 import socket
 import time
@@ -356,7 +357,7 @@ class TestPublisher:
         self.service = service
         self.pool = ThreadPoolExecutor(max_workers=1)
 
-    def publish(self, job_id: str) -> None:
+    def publish(self, job_id: str, *, spreadsheet: bool = False) -> None:
         """Запускает тот же production-use-case, подменяя только транспорт доставки."""
         self.pool.submit(self.service.process, job_id)
 
@@ -1025,3 +1026,156 @@ def test_both_viewers_navigate_while_selected_image_is_pending(
     control.press("Enter")
     page.locator("[data-differences] [data-index]").click()
     expect(control).to_have_value("1")
+
+
+@pytest.mark.real
+def test_excel_workbooks(live_server, browser_page, tmp_path):
+    """Проверяет настоящий просмотр до отправки и скачивание результата двух книг."""
+    from openpyxl import load_workbook
+    from playwright.sync_api import expect
+
+    from tests.integration.test_excel import OUT, ROUTE, SAMPLES
+
+    page = browser_page
+    page.set_viewport_size({"width": 1640, "height": 964})
+    errors = []
+    posts = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("request", lambda r: posts.append(r.url) if r.method == "POST" else None)
+    page.goto(live_server[0])
+    OUT.mkdir(exist_ok=True, parents=True)
+    loc = page.locator
+    page.screenshot(path=str(OUT / "01-before.png"), full_page=True)
+    old = loc("[data-upload=old] input")
+    new = loc("[data-upload=new] input")
+    old.set_input_files(str(SAMPLES / "prev.xlsx"))
+    new.set_input_files(str(pdf(tmp_path / "initial.pdf", ["Document"])))
+    expect(loc("[data-start]")).to_be_disabled()
+    expect(loc("[data-stage]")).to_contain_text("два файла XLSX")
+    new.set_input_files(str(SAMPLES / "after.xlsx"))
+    expect(loc(".book__image")).to_have_count(2, timeout=20000)
+    expect(loc("[data-book=old] [data-tabs] button")).to_have_count(26)
+    expect(loc("[data-book=old] [data-cell]").first).to_be_visible()
+    page.screenshot(path=str(OUT / "02-loaded.png"), full_page=True)
+    assert not posts
+    with page.expect_response(lambda r: r.url.endswith(ROUTE) and r.status == 202) as pending:
+        loc("[data-start]").click()
+    assert pending.value.json()["comparison_type"] == "spreadsheet"
+    expect(loc("[data-book-report]")).to_have_attribute(
+        "href", re.compile("/report$"), timeout=60000
+    )
+    loc("[data-book-sheet]").select_option(index=2)
+    loc("[data-book-kind]").select_option("changed")
+    entry = loc("[data-book-items] button").filter(has_text="C188 → C195")
+    entry.click()
+    expect(loc("[data-book-position]")).to_have_text("3 из 8")
+    a = loc("[data-book=old] [data-cell=C188]")
+    b = loc("[data-book=new] [data-cell=C195]")
+    expect(a).to_have_class(re.compile("is-active"))
+    expect(b).to_have_class(re.compile("is-active"))
+    expect(a).to_have_text("Да")
+    expect(b).to_have_text("Нет")
+    assert abs(a.bounding_box()["y"] - b.bounding_box()["y"]) < 3
+    page.screenshot(path=str(OUT / "03-result.png"), full_page=True)
+    loc("[data-book-next]").click()
+    expect(loc("[data-book=old] [data-address]")).to_have_text("C189")
+    loc("[data-book-sync]").click()
+    loc("[data-book=new] [data-sheet-picker]").select_option(index=0)
+    expect(loc("[data-book=old] [data-sheet-picker]")).to_have_value("s2")
+    loc("[data-book-sync]").click()
+    expect(loc("[data-book=new] [data-sheet-picker]")).to_have_value("s2")
+    loc("[data-book=old] [data-more]").click()
+    expect(loc("[data-book=old] [data-scale]")).to_have_value("125")
+    loc("[data-book-query]").fill("C188")
+    expect(loc("[data-book-position]")).to_have_text("1 из 1")
+    for key, filename in (("book-report", "browser.pdf"), ("notes", "browser.xlsx")):
+        with page.expect_download() as downloaded:
+            loc(f"[data-{key}]").click()
+        downloaded.value.save_as(OUT / filename)
+    assert (OUT / "browser.pdf").read_bytes().startswith(b"%PDF")
+    assert load_workbook(OUT / "browser.xlsx").worksheets[1]["C195"].comment
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.screenshot(path=str(OUT / "narrow.png"), full_page=True)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    loc("[data-reset]").click()
+    expect(loc("[data-books]")).to_be_hidden()
+    assert len(posts) == 1
+    assert not errors, errors
+
+
+def test_excel_read_only_link_and_switch(live_server, browser_page, tmp_path):
+    """Проверяет реальную загрузку, смену режима и чтение через одноразовую ссылку."""
+    from playwright.sync_api import expect
+
+    from tests.integration.test_excel import generate
+
+    base, service = live_server
+    page = browser_page
+    paths, _ = generate(55, tmp_path)
+    page.goto(base)
+    set_ai(page, False)
+    for side, path in zip(("old", "new"), paths, strict=True):
+        page.locator(f"[data-upload={side}] input").set_input_files(str(path))
+    expect(page.locator("[data-book=old] [data-tabs] button")).to_have_count(1)
+    expect(page.locator("[data-books]")).to_be_visible()
+    for side in ("old", "new"):
+        path = pdf(tmp_path / f"again{side}.pdf", ["PDF"])
+        page.locator(f"[data-upload={side}] input").set_input_files(str(path))
+    expect(page.locator("[data-books]")).to_be_hidden()
+    expect(page.locator("[data-ai-unverified]")).not_to_be_checked()
+    expect(page.locator("[data-start]")).to_be_enabled()
+    with paths[0].open("rb") as a, paths[1].open("rb") as b:
+        job = service.submit(
+            "",
+            "a.xlsx",
+            a,
+            "b.xlsx",
+            b,
+            True,
+            integration_client="books",
+            idempotency_key="test-key",
+        )
+    end = time.monotonic() + 30
+    while service.repository.get(job.id).status != "completed" and time.monotonic() < end:
+        time.sleep(0.1)
+    link = service.access_link(job.id, "books", base, 60)
+    page.goto(link["url"])
+    expect(page.locator("[data-book-report]")).to_have_attribute(
+        "href", re.compile("/report$"), timeout=20000
+    )
+    expect(page.locator("[data-notes]")).to_have_attribute("href", re.compile("xlsx$"))
+    expect(page.locator("[data-delete]")).to_be_hidden()
+    expect(page.locator("[data-start]")).to_be_hidden()
+    assert "ticket" not in page.url
+    page.reload()
+    expect(page.locator("[data-book-items] button").first).to_be_visible()
+    page.locator("[data-book=old] [data-find]").click()
+    page.locator("[data-book=old] .book__search input").fill("SKU")
+    page.locator("[data-book=old] .book__search button").click()
+    expect(page.locator("[data-book=old] .book__search small")).to_contain_text("1 из")
+    with page.expect_download() as downloaded:
+        page.locator("[data-notes]").click()
+    assert downloaded.value.suggested_filename.endswith(".xlsx")
+
+
+def test_excel_large_preview(live_server, browser_page, tmp_path):
+    """Проверяет лимит пикселей локального просмотра без блокировки отправки пары."""
+    from openpyxl import Workbook
+    from openpyxl.drawing.image import Image as Drawing
+    from PIL import Image
+    from playwright.sync_api import expect
+
+    icon = tmp_path / "icon.png"
+    Image.new("RGB", (1600, 1300)).save(icon)
+    book = Workbook()
+    for i in range(24):
+        book.active.add_image(Drawing(icon), f"A{i + 1}")
+    path = tmp_path / "graphics.xlsx"
+    book.save(path)
+    page = browser_page
+    page.goto(live_server[0])
+    for side in ("old", "new"):
+        page.locator(f"[data-upload={side}] input").set_input_files(str(path))
+    expect(page.locator("[data-book=old] .book__notice")).to_contain_text("Предпросмотр недоступен")
+    expect(page.locator("[data-start]")).to_be_enabled()
+    expect(page.locator(".book__image")).to_have_count(0)

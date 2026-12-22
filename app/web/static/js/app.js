@@ -32,6 +32,25 @@ let sync = true;
 let toastTimer;
 let displayedJob = null;
 let lastAIRevision = '';
+let books;
+let fileRevision = 0;
+let excel = false;
+
+/** Переключает существующую страницу, сохраняя настройки ИИ для документов. */
+async function bookMode(active, files = null) {
+  const revision = ++fileRevision;
+  books?.clear();
+  excel = active;
+  document.body.classList.toggle('excel', active);
+  document.body.classList.toggle('initial', !active && !readOnly && cards.every(card => !card.file));
+  document.querySelector('[data-books]').hidden = !active;
+  document.querySelector('.ai-modes').hidden = readOnly || active;
+  if (!active) return;
+  const { Workbooks } = await import('./features/books.js');
+  if (revision !== fileRevision) return;
+  books ??= new Workbooks(showError);
+  if (files) books.load(files);
+}
 
 /** Показывает понятную ошибку и не раскрывает технических ответов сервера. */
 function showError(error) {
@@ -89,6 +108,14 @@ document.querySelector('[data-show-unverified-toggle]').addEventListener('change
 async function displayResult(job, run, quiet = false) {
   const summary = await apiRequest(jobUrl(job.id, '/result'));
   if (run !== generation) return;
+  if (summary.comparison_type === 'spreadsheet') {
+    await bookMode(true);
+    if (run !== generation) return;
+    await books.result(job.id,summary);
+    if(run!==generation) return;
+    displayedJob = job.id;
+    return summary;
+  }
   if (displayedJob !== job.id) {
     await Promise.all(viewers.map(viewer => viewer.setDocument(job.id, summary.documents[viewer.side], summary.exports[viewer.side])));
     if (run !== generation) return;
@@ -135,9 +162,28 @@ async function retryAI() {
 
 /** Пересчитывает допустимость запуска после проверки карточек. */
 function updateFiles() {
-  start.disabled = busy || cards.some(card => !card.file);
+  const formats = cards.map(card => card.root.dataset.format);
+  const mixed = formats.includes('xlsx') && formats.some(f => f && f !== 'xlsx');
+  start.disabled = busy || mixed || cards.some(card => !card.file) || (excel && !!displayedJob);
+  if (mixed && !busy) {
+    stage.textContent = 'Для сравнения Excel выберите два файла XLSX';
+    progress.hidden = false;
+  }
 }
-const cards = [...document.querySelectorAll('[data-upload]')].map(root => new UploadCard(root, Number(form.dataset.maxFileMb), updateFiles));
+function filesChanged() {
+  generation++;
+  expires = 0;
+  displayedJob = null;
+  progress.hidden = true;
+  results.clear();
+  clearReport();
+  aiProgress.clear();
+  viewers.forEach(viewer => viewer.clear());
+  const files = cards.map(card => card.root.dataset.format === 'xlsx' ? card.file : null);
+  bookMode(files.some(Boolean),files).catch(showError);
+  updateFiles();
+}
+const cards = [...document.querySelectorAll('[data-upload]')].map(root => new UploadCard(root, Number(form.dataset.maxFileMb), filesChanged));
 
 /** Блокирует конфликтующие действия, оставляя доступной отмену и сброс. */
 function setBusy(value) {
@@ -156,7 +202,7 @@ async function poll(id, run) {
     if (run !== generation) return;
     if (currentJob?.stage !== job.stage) event(job.stage);
     currentJob = job;
-    aiProgress.update(job);
+    if (!excel && job.comparison_type !== 'spreadsheet') aiProgress.update(job);
     document.querySelector('[data-ai-mode-full]').hidden = !job.ai_full;
     expires = job.expires;
     if (!terminalStatus(job.status)) {
@@ -170,19 +216,21 @@ async function poll(id, run) {
       pollTimer = setTimeout(() => poll(id, run), 1200);
       return;
     }
-    setBusy(false);
     const completed = ['completed','completed_with_warnings'].includes(job.status);
     if (completed || (displayedJob === id && ['cancelled','failed'].includes(job.status))) {
       const summary = await displayResult(job, run, displayedJob === id);
       if (run !== generation || !summary) return;
+      setBusy(false);
       progress.classList.add('progress--done');
       if (completed) stage.textContent = 'Сравнение завершено.';
       else if (job.status === 'cancelled') stage.textContent = 'Проверка отменена; сохранён частичный результат';
       else stage.textContent = job.error || 'Ошибка обработки документов';
-      confirmedSummary.hidden = !completed;
+      confirmedSummary.hidden = !completed || excel;
+      if (excel) { progress.hidden = true; updateFiles(); }
       document.querySelector('[data-delete]').hidden = readOnly;
       event('Результат и доступные экспорты готовы');
     } else {
+      setBusy(false);
       stage.textContent = job.error || (job.status === 'cancelled' ? 'Сравнение отменено' : 'Задание недоступно');
       if (job.error) showError(new Error(job.error));
       event(job.error || job.status);
@@ -198,7 +246,7 @@ async function poll(id, run) {
 /** Отправляет выбранные файлы и запускает polling; никаких фиктивных процентов нет. */
 form.addEventListener('submit', async submitEvent => {
   submitEvent.preventDefault();
-  if (readOnly || busy || cards.some(card => !card.file)) return;
+  if (readOnly || busy || start.disabled || cards.some(card => !card.file)) return;
   const run = ++generation;
   clearTimeout(pollTimer);
   results.clear();
@@ -217,7 +265,7 @@ form.addEventListener('submit', async submitEvent => {
     cards.forEach(card => body.append(card.root.dataset.upload, card.file));
     // Веб-интерфейс использует только адресную проверку. Контракт API сохранён.
     body.append('ai_full', 'false');
-    body.append('ai_unverified', String(document.querySelector('[data-ai-unverified]').checked));
+    body.append('ai_unverified', String(!excel && document.querySelector('[data-ai-unverified]').checked));
     const job = await apiRequest('/api/v1/comparisons', {method:'POST', body});
     if (run !== generation) {
       await apiRequest(jobUrl(job.id), {method:'DELETE'});
@@ -249,7 +297,8 @@ async function reset() {
   lastAIRevision = '';
   viewers.forEach(viewer => viewer.clear());
   cards.forEach(card => card.setFile(null, false));
-  document.querySelector('[data-ai-unverified]').checked = true;
+  if (!excel) document.querySelector('[data-ai-unverified]').checked = true;
+  bookMode(false);
   document.querySelector('[data-delete]').hidden = true;
   progress.hidden = true;
   setBusy(false);
@@ -288,6 +337,10 @@ setInterval(() => {
     clearReport();
     aiProgress.clear();
     displayedJob = null;
+    if (excel) {
+      cards.forEach(card => card.setFile(null,false));
+      bookMode(false);
+    }
     setBusy(false);
     currentJob = null;
     document.querySelector('[data-delete]').hidden = true;
@@ -297,6 +350,7 @@ setInterval(() => {
 
 /** Открывает готовое задание по одноразовому билету; OCR и обработка не запускаются. */
 async function openResult() {
+  document.body.classList.remove('initial');
   form.querySelector('.comparison-form__uploads').hidden = true;
   document.querySelector('.ai-modes').hidden = true;
   document.querySelector('[data-reset]').hidden = true;

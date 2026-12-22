@@ -34,7 +34,7 @@ RUN apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=30 update \
     && apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=30 install -y --no-install-recommends chromium nodejs bash poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements-dev.lock ./
-RUN pip install --require-hashes -r requirements-dev.lock
+RUN pip install --timeout 120 --require-hashes -r requirements-dev.lock
 COPY --chown=app:app config ./config
 COPY --chown=app:app app ./app
 COPY --chown=app:app .env.example pyproject.toml ./

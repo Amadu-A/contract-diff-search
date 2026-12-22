@@ -74,11 +74,21 @@ def public_job(job) -> JobResponse:
     return JobResponse(**{k: v for k, v in asdict(job).items() if k in JobResponse.model_fields})
 
 
-def read_result(job_id, request, service) -> dict:
+def read_result(job_id, request, service, *, books=False) -> dict:
     """Передаёт отдельную сессию чтения существующему сценарию выдачи результата."""
-    return service.result(
+    data = service.result(
         str(job_id), request.cookies.get(COOKIE, ""), viewer=request.cookies.get(VIEW_COOKIE, "")
     )
+    if not books and data.get("comparison_type") == "spreadsheet":
+        raise HTTPException(409, "Эта операция недоступна для Excel")
+    return data
+
+
+def select_sheet(data, sheet_id):
+    """Проверяет идентификатор строго в рамках открытого результата."""
+    if sheet_id and not any(s["id"] == sheet_id for s in data["sheets"]):
+        raise HTTPException(404, "Лист не найден")
+    return sheet_id or data["sheets"][0]["id"]
 
 
 def create_app(
@@ -396,13 +406,16 @@ def create_app(
     @app.get("/api/v1/comparisons/{job_id}/result")
     def result(job_id: UUID, request: Request, service: Service):
         """Выдаёт сводку без тяжёлой модели слов, серверных путей и секретов."""
-        return queries.summary(read_result(job_id, request, service))
+        return queries.summary(read_result(job_id, request, service, books=True))
 
     @app.get("/api/v1/comparisons/{job_id}/differences")
     def differences(
         job_id: UUID,
         request: Request,
         service: Service,
+        sheet_id: str = Query("", max_length=16),
+        kind: Literal["", "changed", "added", "removed"] = "",
+        q: str = Query("", max_length=120),
         category: Annotated[list[str] | None, Query()] = None,
         status: str = "",
         offset: int = Query(0, ge=0),
@@ -412,7 +425,17 @@ def create_app(
         bucket: Annotated[list[str] | None, Query()] = None,
     ):
         """Фильтрует уникальные изменения; поддерживает постраничную загрузку длинных результатов."""
-        data = read_result(job_id, request, service)
+        data = read_result(job_id, request, service, books=True)
+        if data.get("comparison_type") == "spreadsheet":
+            select_sheet(data, sheet_id)
+            return service.spreadsheet.items(
+                service.storage.directory(str(job_id)),
+                sheet_id=sheet_id,
+                kind=kind,
+                q=q,
+                offset=offset,
+                limit=limit,
+            )
         show_unverified = view == "raw" if show_unverified is None else show_unverified
         if view == "review":
             return review.review_list(
@@ -430,16 +453,58 @@ def create_app(
     @app.get("/api/v1/comparisons/{job_id}/differences/{difference_id}")
     def difference(job_id: UUID, difference_id: str, request: Request, service: Service):
         """Получает одно изменение с текстом и областями обеих сторон."""
-        items = read_result(job_id, request, service)["differences"]
+        data = read_result(job_id, request, service, books=True)
+        if data.get("comparison_type") == "spreadsheet":
+            return service.spreadsheet.items(
+                service.storage.directory(str(job_id)), item_id=difference_id
+            )
+        items = data["differences"]
         found = next((d for d in items if d["id"] == difference_id), None)
         if found is None:
             raise HTTPException(404, "Изменение не найдено")
         return found
 
-    @app.get("/api/v1/comparisons/{job_id}/preview/{side}")
-    def preview(job_id: UUID, side: Literal["old", "new"], request: Request, service: Service):
-        """Отдаёт PDF через FileResponse с Range, без загрузки целого файла в память API."""
-        read_result(job_id, request, service)
+    @app.get(
+        "/api/v1/comparisons/{job_id}/preview/{side}",
+        responses={
+            200: {
+                "content": {
+                    "application/pdf": {"schema": {"type": "string", "format": "binary"}},
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "description": "Окно Excel с ячейками, оформлением и связями",
+                        }
+                    },
+                }
+            }
+        },
+    )
+    def preview(
+        job_id: UUID,
+        side: Literal["old", "new"],
+        request: Request,
+        service: Service,
+        sheet_id: str = Query("", max_length=16),
+        row_start: int = Query(1, ge=1, le=1048576),
+        row_count: int = Query(80, ge=1, le=160),
+        col_start: int = Query(1, ge=1, le=16384),
+        col_count: int = Query(24, ge=1, le=64),
+    ):
+        """Отдаёт PDF документа или ограниченное окно выбранного листа Excel."""
+        data = read_result(job_id, request, service, books=True)
+        if data.get("comparison_type") == "spreadsheet":
+            if row_start + row_count > 1048577 or col_start + col_count > 16385:
+                raise HTTPException(422, "Окно за пределами листа")
+            return service.spreadsheet.preview(
+                service.storage.directory(str(job_id)),
+                select_sheet(data, sheet_id),
+                side,
+                row_start,
+                row_count,
+                col_start,
+                col_count,
+            )
         return FileResponse(
             service.storage.directory(str(job_id)) / side / "preview.pdf",
             media_type="application/pdf",
@@ -471,9 +536,22 @@ def create_app(
         request: Request,
         service: Service,
         q: str = Query(min_length=1, max_length=120),
+        sheet_id: str = Query("", max_length=16),
+        offset: int = Query(0, ge=0),
+        limit: int = Query(100, ge=1, le=500),
     ):
         """Ищет по извлечённому тексту/OCR с областями, а не по скрытому слою подписанного PDF."""
-        return queries.search_text(read_result(job_id, request, service), side, q)
+        data = read_result(job_id, request, service, books=True)
+        if data.get("comparison_type") == "spreadsheet":
+            return service.spreadsheet.items(
+                service.storage.directory(str(job_id)),
+                sheet_id=select_sheet(data, sheet_id),
+                side=side,
+                q=q,
+                offset=offset,
+                limit=limit,
+            )
+        return queries.search_text(data, side, q)
 
     @app.get("/api/v1/comparisons/{job_id}/regions/{side}/{page}")
     def page_regions(
@@ -515,7 +593,14 @@ def create_app(
         bucket: Annotated[list[str] | None, Query()] = None,
     ):
         """Скачивает отчёт с выбранной видимостью; права владельца/Telegram-сессии и TTL сохраняются."""
-        data = read_result(job_id, request, service)
+        data = read_result(job_id, request, service, books=True)
+        if data.get("comparison_type") == "spreadsheet":
+            return FileResponse(
+                service.storage.directory(str(job_id)) / "report.pdf",
+                filename="comparison-report.pdf",
+                media_type="application/pdf",
+                headers={"Cache-Control": "no-store"},
+            )
         show_unverified = view == "raw" if show_unverified is None else show_unverified
         job = service.repository.get(str(job_id))
         if view == "review":
@@ -562,11 +647,22 @@ def create_app(
         side: Literal["old", "new"],
         request: Request,
         service: Service,
-        format: Literal["pdf", "docx"] = "pdf",
+        format: Literal["pdf", "docx", "xlsx"] = "pdf",
         show_unverified: bool = True,
     ):
         """Выдаёт только реально созданный и проверенный артефакт владельцу задания."""
-        data = read_result(job_id, request, service)
+        data = read_result(job_id, request, service, books=True)
+        if data.get("comparison_type") == "spreadsheet":
+            if side != "new" or format != "xlsx":
+                raise HTTPException(409, "Для Excel доступна только копия «Стало» с примечаниями")
+            if not data["exports"]["xlsx"]["available"]:
+                raise HTTPException(409, data["exports"]["xlsx"]["reason"])
+            return FileResponse(
+                service.storage.directory(str(job_id)) / "annotated.xlsx",
+                filename="comparison-notes.xlsx",
+                media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                headers={"Cache-Control": "no-store"},
+            )
         if not data.get("exports_current", True):
             raise HTTPException(409, "Экспорт с текущими результатами ИИ ещё готовится")
         item = next(

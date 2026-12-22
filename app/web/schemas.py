@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 class JobResponse(BaseModel):
     """Реальное состояние задания и фактическое время истечения хранения."""
 
+    comparison_type: str = "document"
     id: str
     status: str
     stage: str
@@ -34,6 +35,7 @@ class ErrorResponse(BaseModel):
 class IntegrationJobResponse(BaseModel):
     """Технический контракт бота без содержимого документов и внутренних идентификаторов доступа."""
 
+    comparison_type: str = "document"
     job_id: str
     status: str
     stage: str

@@ -1,6 +1,8 @@
 # app/worker.py
 """Точка входа ограниченного Celery worker из той же кодовой базы монолита."""
 
+import sys
+
 from app.infrastructure.queue import make_celery
 from app.observability import configure_logging
 from app.runtime import configure_native_threads
@@ -22,11 +24,16 @@ def process(job_id: str) -> None:
 
 def main() -> None:
     """Ограничивает число процессов значением Pydantic settings и отключает лишний обмен."""
+    excel = sys.argv[1:] == ["excel"]
+    queue = settings.excel_queue_name if excel else settings.queue_name
+    concurrency = settings.excel_worker_concurrency if excel else settings.worker_concurrency
     celery_app.worker_main(
         [
             "worker",
             f"--loglevel={settings.log_level}",
-            f"--concurrency={settings.worker_concurrency}",
+            f"--concurrency={concurrency}",
+            f"--queues={queue}",
+            "--hostname=excel@%h" if excel else "--hostname=celery@%h",
             "--without-gossip",
             "--without-mingle",
         ]

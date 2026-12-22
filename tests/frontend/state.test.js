@@ -4,8 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileError, boundedPage, terminalStatus, categoryLabel, isUnverified, visibleDifference, defaultCategories, differenceFilters } from '../../app/web/static/js/state.js';
 
-test('валидация принимает все три формата и граничный размер', () => {
-  for (const name of ['a.doc','b.DOCX','c.pdf']) assert.equal(fileError({name,size:1024**2},1),'');
+test('валидация принимает четыре формата и граничный размер', () => {
+  for (const name of ['a.doc','b.DOCX','c.pdf','d.XLSX']) assert.equal(fileError({name,size:1024**2},1),'');
   assert.match(fileError({name:'a.pdf',size:1024**2+1},1),/больше/);
   assert.match(fileError({name:'x.exe',size:1},100),/DOC/);
   assert.match(fileError({name:'a.pdf',size:0},1),/пуст/);

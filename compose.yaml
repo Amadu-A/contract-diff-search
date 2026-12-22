@@ -74,6 +74,17 @@ services:
       timeout: 15s
       retries: 3
       start_period: 30s
+  worker-excel:
+    <<: *app
+    command: [python, -m, app.worker, excel]
+    cpus: 2
+    mem_limit: 3g
+    healthcheck:
+      test: [CMD, python, -m, app.worker_health, excel]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 30s
   tests:
     build:
       context: .

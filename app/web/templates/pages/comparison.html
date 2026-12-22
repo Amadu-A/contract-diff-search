@@ -96,5 +96,6 @@
     </article>
   </details>
 </section>
-<footer class="retention"><span data-retention>◷ Файлы будут удалены через 1 час после завершения</span><button class="button button--quiet" type="button" data-delete hidden>Удалить сейчас</button></footer>
+{% include 'components/workbook.html' %}
+<footer class="retention"><span data-retention>◷ Файлы будут удалены через 1 час после завершения</span><span class="book-legend"><i>■</i> Изменено　<i>■</i> Добавлено　<i>■</i> Удалено</span><button class="button button--quiet" type="button" data-delete hidden>Удалить сейчас</button></footer>
 {% endblock %}

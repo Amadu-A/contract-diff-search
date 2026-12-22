@@ -11,9 +11,9 @@
   <link rel="stylesheet" href="/static/css/style.css">
   <script type="module" src="/static/js/app.js"></script>
 </head>
-<body class="page">
+<body class="page initial">
   <header class="header">
-    <a class="header__brand" href="/" aria-label="Сверка документов, главная"><span class="header__logo"><img src="/static/favicon.svg" alt=""></span><span class="header__title">Сверка документов<small>Сравнение редакций договоров</small></span></a>
+    <a class="header__brand" href="/" aria-label="Сверка документов, главная"><span class="header__logo"><img src="/static/favicon.svg" alt=""></span><span class="header__title">Сверка документов<small>Сравнение редакций документов</small></span></a>
     <nav class="header__menu" aria-label="Меню приложения">
       <button class="button button--icon" type="button" data-help aria-label="Справка">{{ icon('help') }}</button>
       <button class="button button--icon" type="button" data-reset aria-label="Начать заново" title="Начать заново">⟳</button>
@@ -23,6 +23,7 @@
   <dialog class="dialog" data-help-dialog>
     <h2 tabindex="-1" autofocus>Как сравнить документы</h2>
     <p>Загрузите нашу редакцию (или подтяните её из 1С) и редакцию контрагента. Поддерживаются DOC, DOCX и PDF: до {{ max_file_mb }} МБ и {{ max_pages }} страниц на файл.</p>
+    <p>Для сравнения Excel загрузите две книги XLSX до {{ max_file_mb }} МБ каждая. Изменения отмечены жёлтым, добавления зелёным, удаления красным. Нажмите на значение рядом с fx, чтобы прочитать его целиком. Скачайте полный отчёт PDF или копию «Стало» с примечаниями.</p>
     <p>Сканы распознаются автоматически на русском и английском. «Использовать ИИ» (переключатель внизу, по умолчанию включён) запускает только адресную перепроверку сомнительных фрагментов и может увеличить время обработки.</p>
     <p>Серым отмечены изменения, зелёным — добавления, пунктиром — непроверенные области. Непроверенные области скрыты по умолчанию, включить их показ можно в «Фильтрах». Выбор различия открывает соответствующие места обеих редакций.</p>
     <p>Сводка показывает, сколько различий найдено: в тексте договора, в подписях и печатях и прочих; «В выборке» — сколько строк проходит под текущие фильтры. Отметьте нужные строки галочками, чтобы скачать отдельный отчёт только с ними.</p>

@@ -56,6 +56,15 @@ class Settings(BaseSettings):
     omp_thread_limit: int = Field(1, ge=1, le=256)
     worker_health_timeout_seconds: int = Field(5, ge=1, le=15)
     queue_name: str = "contract-diff"
+    excel_queue_name: str = Field("contract-diff-excel", min_length=1, max_length=128)
+    excel_worker_concurrency: int = Field(2, ge=1, le=4)
+    excel_max_sheets: int = Field(256, ge=1, le=1024)
+    excel_max_cells: int = Field(200000, ge=1, le=1000000)
+    excel_max_chars: int = Field(12000000, ge=1, le=50000000)
+    excel_max_merges: int = Field(30000, ge=1, le=100000)
+    excel_max_images: int = Field(200, ge=1, le=1000)
+    excel_max_pixels: int = Field(48000000, ge=1000000, le=100000000)
+    excel_align_seconds: float = Field(5, gt=0, le=60)
     rabbitmq_host: str = "rabbitmq"
     rabbitmq_container: str = "shared-rabbitmq-1"
     rabbitmq_cli_timeout_seconds: int = Field(30, ge=5, le=120)

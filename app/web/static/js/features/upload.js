@@ -34,9 +34,13 @@ export class UploadCard {
     message.textContent = error;
     message.hidden = !error;
     this.root.querySelector('[data-file-name]').textContent = this.file?.name || 'Файл не выбран';
-    const metadata = this.file ? `${this.file.name.split('.').pop().toUpperCase()} · ${(this.file.size / 1024).toLocaleString('ru-RU', {maximumFractionDigits:0})} КБ · ${new Date(this.file.lastModified).toLocaleString('ru-RU')}` : `DOC · DOCX · PDF, до ${this.maxMb} МБ`;
+    const metadata = this.file ? `${this.file.name.split('.').pop().toUpperCase()} · ${(this.file.size / 1024).toLocaleString('ru-RU', {maximumFractionDigits:0})} КБ · ${new Date(this.file.lastModified).toLocaleString('ru-RU')}` : `DOC · DOCX · PDF · XLSX, до ${this.maxMb} МБ`;
     this.root.querySelector('[data-file-meta]').textContent = metadata;
     this.root.querySelector('[data-remove-file]').hidden = !this.file;
+    const book = this.root.dataset.format === 'xlsx';
+    this.root.querySelector('.upload__replace').hidden = !book;
+    this.root.querySelector('.upload__choose').hidden = book;
+    if (book) this.root.querySelector('[data-file-meta]').textContent = 'XLSX · ' + (this.file.size < 1048576 ? Math.ceil(this.file.size / 1024) + ' КБ' : (this.file.size / 1048576).toLocaleString('ru-RU',{maximumFractionDigits:2}) + ' МБ');
     if (notify) this.onChange();
   }
 

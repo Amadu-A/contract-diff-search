@@ -29,6 +29,7 @@ class SqliteJobRepository:
             columns = {row[1] for row in connection.execute("PRAGMA table_info(jobs)")}
             for name, definition in (
                 ("ai_full", "INTEGER NOT NULL DEFAULT 0"),
+                ("comparison_type", "TEXT NOT NULL DEFAULT 'document'"),
                 ("ai_unverified", "INTEGER NOT NULL DEFAULT 0"),
                 ("ai_progress", "TEXT NOT NULL DEFAULT '{}'"),
                 ("resume_ai", "INTEGER NOT NULL DEFAULT 0"),
@@ -186,7 +187,7 @@ class SqliteJobRepository:
             db.execute("BEGIN IMMEDIATE")
             now = time.time()
             cursor = db.execute(
-                "UPDATE jobs SET status='processing', stage='Извлечение', lease=?, updated=?, expires=? "
+                "UPDATE jobs SET status='processing', stage=CASE WHEN comparison_type='spreadsheet' THEN 'Чтение Excel' ELSE 'Извлечение' END, lease=?, updated=?, expires=? "
                 "WHERE id=? AND status='queued' AND expires>? AND updated>?",
                 (lease, now, now + runtime, job_id, now, now - queue_wait),
             )
